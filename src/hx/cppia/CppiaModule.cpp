@@ -563,7 +563,7 @@ CppiaLoadedModule LoadCppia(const unsigned char *inData, int inDataLength)
          scriptResources[count].mData = 0;
          scriptResources[count].mName = String();
 
-         RegisterResources(&scriptResources[0]);
+         RegisterResources(scriptResources.data());
       }
       else
          throw cppiaError("Expected RESOURCES after the main section but found '%.32s'", tok.c_str());

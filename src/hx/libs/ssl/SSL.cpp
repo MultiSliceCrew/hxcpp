@@ -17,8 +17,11 @@ typedef int SOCKET;
 #include <hxcpp.h>
 #include <hx/OS.h>
 
-#if defined(NEKO_MAC) && !defined(IPHONE) && !defined(APPLETV)
+#if defined(NEKO_MAC) || defined(IPHONE) || defined(APPLETV)
 #include <Security/Security.h>
+#endif
+#if defined(IPHONE) || defined(APPLETV)
+#include <CoreFoundation/CoreFoundation.h>
 #endif
 
 typedef size_t socket_int;
@@ -210,7 +213,7 @@ Dynamic _hx_ssl_new( Dynamic hconf ) {
 	sslctx *ssl = new sslctx();
 	ssl->create();
 	sslconf *conf = val_conf(hconf);
-	if( ret = mbedtls_ssl_setup(ssl->s, conf->c) != 0 ){
+	if( (ret = mbedtls_ssl_setup(ssl->s, conf->c)) != 0 ){
 		ssl->destroy();
 		ssl_error(ret);
 	}
@@ -308,7 +311,7 @@ int _hx_ssl_send( Dynamic hssl, Array<unsigned char> buf, int p, int l ) {
 	if( p < 0 || l < 0 || p > dlen || p + l > dlen )
 		hx::Throw( HX_CSTRING("ssl_send") );
 	POSIX_LABEL(send_again);
-	const unsigned char *base = (const unsigned char *)&buf[0];
+	const unsigned char *base = (const unsigned char *)buf->Pointer();
 	dlen = mbedtls_ssl_write( ssl->s, base + p, l );
 	if ( is_ssl_blocking(dlen) ) {
 		HANDLE_EINTR(send_again);
@@ -323,7 +326,7 @@ int _hx_ssl_send( Dynamic hssl, Array<unsigned char> buf, int p, int l ) {
 void _hx_ssl_write( Dynamic hssl, Array<unsigned char> buf ) {
 	sslctx *ssl = val_ssl(hssl);
 	int len = buf->length;
-	unsigned char *cdata = &buf[0];
+	unsigned char *cdata = buf->Pointer();
 	while( len > 0 ) {
 		POSIX_LABEL( write_again );
 		int slen = mbedtls_ssl_write( ssl->s, cdata, len );
@@ -354,7 +357,7 @@ int _hx_ssl_recv( Dynamic hssl, Array<unsigned char> buf, int p, int l ) {
 	if( p < 0 || l < 0 || p > dlen || p + l > dlen )
 		hx::Throw( HX_CSTRING("ssl_recv") );
 
-	unsigned char *base = &buf[0];
+	unsigned char *base = buf->Pointer();
 	POSIX_LABEL(recv_again);
 	dlen = mbedtls_ssl_read( ssl->s, base + p, l );
 	if ( is_ssl_blocking(dlen) ) {
@@ -442,6 +445,37 @@ static int verify_callback(void* param, mbedtls_x509_crt *crt, int depth, uint32
 	CertCloseStore(store, 0);
 	return 0;
 }
+#elif defined(IPHONE) || defined(APPLETV)
+static int verify_callback(void *data, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
+	// use mbedtls validate the chain structure and we validate with the iOS system trust store to replace the missing CA bundle
+	if (depth != 0) {
+		*flags = 0;
+		return 0;
+	}
+
+	CFDataRef derData = CFDataCreate(NULL, crt->raw.p, crt->raw.len);
+	if (!derData) return 0;
+
+	SecCertificateRef secCert = SecCertificateCreateWithData(NULL, derData);
+	CFRelease(derData);
+	if (!secCert) return 0;
+
+	SecPolicyRef policy = SecPolicyCreateSSL(true, NULL);
+	CFArrayRef certs = CFArrayCreate(NULL, (const void **)&secCert, 1, &kCFTypeArrayCallBacks);
+	SecTrustRef trust = NULL;
+	SecTrustCreateWithCertificates(certs, policy, &trust);
+	CFRelease(certs);
+	CFRelease(policy);
+	CFRelease(secCert);
+
+	CFErrorRef err = NULL;
+	bool trusted = SecTrustEvaluateWithError(trust, &err);
+	CFRelease(trust);
+	if (err) CFRelease(err);
+
+	if (trusted) *flags = 0;
+	return 0;
+}
 #endif
 
 Dynamic _hx_ssl_conf_new( bool server ) {
@@ -454,7 +488,7 @@ Dynamic _hx_ssl_conf_new( bool server ) {
 		conf->destroy();
 		ssl_error( ret );
 	}
-#ifdef NEKO_WINDOWS
+#if defined(NEKO_WINDOWS) || defined(IPHONE) || defined(APPLETV)
 	mbedtls_ssl_conf_verify(conf->c, verify_callback, NULL);
 #endif
 	mbedtls_ssl_conf_rng( conf->c, mbedtls_ctr_drbg_random, &ctr_drbg );
@@ -468,7 +502,7 @@ void _hx_ssl_conf_close( Dynamic hconf ) {
 
 void _hx_ssl_conf_set_ca( Dynamic hconf, Dynamic hcert ) {
 	sslconf *conf = val_conf(hconf);
-	if( hconf.mPtr ){
+	if( hcert.mPtr ){
 		sslcert *cert = val_cert(hcert);
 		mbedtls_ssl_conf_ca_chain( conf->c, cert->c, NULL );
 	}else{
@@ -492,7 +526,7 @@ void _hx_ssl_conf_set_cert( Dynamic hconf, Dynamic hcert, Dynamic hpkey ) {
 	sslcert *cert = val_cert(hcert);
 	sslpkey *pkey = val_pkey(hpkey);
 
-	if( r = mbedtls_ssl_conf_own_cert(conf->c, cert->c, pkey->k) != 0 )
+	if( (r = mbedtls_ssl_conf_own_cert(conf->c, cert->c, pkey->k)) != 0 )
 		ssl_error(r);
 }
 
@@ -646,6 +680,10 @@ static Dynamic _hx_ssl_cert_load_system(){
 		sslcert *chain = _hx_ssl_cert_try_path( dirs[i] );
 		if( chain ) return chain;
 	}
+#elif defined(IPHONE) || defined(APPLETV) // SystemRootCertificates.keychain doesn't exist on iOS and tvOS so i use a cool workaround
+    sslcert *chain = new sslcert();
+    chain->create(NULL); // creates a ssl cert with only the default ones that iOS or tvOS trust in the os
+    return chain;
 #endif
 	return null();
 }
@@ -693,25 +731,37 @@ Dynamic _hx_ssl_cert_load_defaults(){
 }
 
 Dynamic _hx_ssl_cert_load_file( String file ){
-	int r;
 	sslcert *cert = new sslcert();
 	cert->create( NULL );
    hx::strbuf buf;
-	if( r = mbedtls_x509_crt_parse_file(cert->c, file.utf8_str(&buf)) != 0 ){
+	int r = mbedtls_x509_crt_parse_file(cert->c, file.utf8_str(&buf));
+	if( r < 0 ){
 		cert->destroy();
 		ssl_error(r);
+	}
+	// A positive result is the number of certificates that could not be parsed
+	int failedCount = r;
+	if( failedCount > 0 ){
+		cert->destroy();
+		hx::Throw( HX_CSTRING("Could not parse ") + String(failedCount) + HX_CSTRING(" certificate(s) in ") + file );
 	}
 	return cert;
 }
 
 Dynamic _hx_ssl_cert_load_path( String path ){
-	int r;
 	sslcert *cert = new sslcert();
 	cert->create( NULL );
    hx::strbuf buf;
-	if( r = mbedtls_x509_crt_parse_path(cert->c, path.utf8_str(&buf)) != 0 ){
+	int r = mbedtls_x509_crt_parse_path(cert->c, path.utf8_str(&buf));
+	if( r < 0 ){
 		cert->destroy();
 		ssl_error(r);
+	}
+	// A positive result is the number of certificates that could not be parsed
+	int failedCount = r;
+	if( failedCount > 0 ){
+		cert->destroy();
+		hx::Throw( HX_CSTRING("Could not parse ") + String(failedCount) + HX_CSTRING(" certificate(s) in ") + path );
 	}
 	return cert;
 }
@@ -853,7 +903,7 @@ Dynamic _hx_ssl_cert_add_der( Dynamic hcert, Array<unsigned char> buf ){
 		cert->create( NULL );
 		isnew = 1;
 	}
-	if( (r = mbedtls_x509_crt_parse_der( cert->c, &buf[0], buf->length)) < 0 ){
+	if( (r = mbedtls_x509_crt_parse_der( cert->c, buf->Pointer(), buf->length)) < 0 ){
 		if( isnew )
 			cert->destroy();
 		ssl_error(r);
@@ -866,9 +916,9 @@ Dynamic _hx_ssl_key_from_der( Array<unsigned char> buf, bool pub ){
 	pk->create();
 	int r;
 	if( pub )
-		r = mbedtls_pk_parse_public_key( pk->k, &buf[0], buf->length );
+		r = mbedtls_pk_parse_public_key( pk->k, buf->Pointer(), buf->length );
 	else
-		r = mbedtls_pk_parse_key( pk->k, &buf[0], buf->length, NULL, 0 );
+		r = mbedtls_pk_parse_key( pk->k, buf->Pointer(), buf->length, NULL, 0 );
 	if( r != 0 ){
 		pk->destroy();
 		ssl_error(r);
@@ -911,9 +961,9 @@ Array<unsigned char> _hx_ssl_dgst_make( Array<unsigned char> buf, String alg ){
 		hx::Throw( HX_CSTRING("Invalid hash algorithm") );
 
 	int size = mbedtls_md_get_size(md);
-	Array<unsigned char> out = Array_obj<int>::__new(size,size);
+	Array<unsigned char> out = Array_obj<unsigned char>::__new(size,size);
 	int r = -1;
-	if( r = mbedtls_md( md, &buf[0], buf->length, &out[0] ) != 0 )
+	if( (r = mbedtls_md( md, buf->Pointer(), buf->length, out->Pointer() )) != 0 )
 		ssl_error(r);
 
 	return out;
@@ -930,11 +980,11 @@ Array<unsigned char> _hx_ssl_dgst_sign( Array<unsigned char> buf, Dynamic hpkey,
 	if( md == NULL )
 		hx::Throw( HX_CSTRING("Invalid hash algorithm") );
 
-	if( r = mbedtls_md( md, &buf[0], buf->length, hash ) != 0 )
+	if( (r = mbedtls_md( md, buf->Pointer(), buf->length, hash )) != 0 )
 		ssl_error(r);
 
 	Array<unsigned char> result = Array_obj<unsigned char>::__new(MBEDTLS_MPI_MAX_SIZE,MBEDTLS_MPI_MAX_SIZE);
-	if( r = mbedtls_pk_sign( pk->k, mbedtls_md_get_type(md), hash, 0, &result[0], &olen, mbedtls_ctr_drbg_random, &ctr_drbg ) != 0 )
+	if( (r = mbedtls_pk_sign( pk->k, mbedtls_md_get_type(md), hash, 0, result->Pointer(), &olen, mbedtls_ctr_drbg_random, &ctr_drbg )) != 0 )
 		ssl_error(r);
 
 	result[olen] = 0;
@@ -953,10 +1003,10 @@ bool _hx_ssl_dgst_verify( Array<unsigned char> buf, Array<unsigned char> sign, D
 	if( md == NULL )
 		hx::Throw( HX_CSTRING("Invalid hash algorithm") );
 
-	if( r = mbedtls_md( md, &buf[0], buf->length, hash ) != 0 )
+	if( (r = mbedtls_md( md, buf->Pointer(), buf->length, hash )) != 0 )
 		ssl_error(r);
 
-	if( r = mbedtls_pk_verify( pk->k, mbedtls_md_get_type(md), hash, 0, &sign[0], sign->length ) != 0 )
+	if( (r = mbedtls_pk_verify( pk->k, mbedtls_md_get_type(md), hash, 0, sign->Pointer(), sign->length )) != 0 )
 		return false;
 
 	return true;
