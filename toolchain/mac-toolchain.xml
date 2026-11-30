@@ -56,6 +56,11 @@
   <outflag value="-o"/>
   <ext value=".o"/>
   <getversion value="xcrun --sdk macosx${MACOSX_VER} clang++ -v" if="HXCPP_CLANG" />
+  <flag value="-pipe" unless="HXCPP_NO_PIPE"/>
+  <flag value="-fno-math-errno" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
+  <pch value="gcc" if="HXCPP_PCH"/>
 </compiler>
 
 <linker id="dll" exe="g++" if="macos">
@@ -80,6 +85,9 @@
   <!-- <flag value="-debug" if="debug"/> -->
   <ext value=".dylib"/>
   <outflag value="-o "/>
+  <flag value="-fuse-ld=${HXCPP_LINKER}" if="HXCPP_LINKER"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
 </linker>
 
 <linker id="exe" exe="g++" if="macos">
@@ -104,6 +112,9 @@
   <flag value="${HXCPP_ARCH}"/>
   <ext value=""/>
   <outflag value="-o "/>
+  <flag value="-fuse-ld=${HXCPP_LINKER}" if="HXCPP_LINKER"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
 </linker>
 
 </xml>

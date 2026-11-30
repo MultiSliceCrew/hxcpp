@@ -151,6 +151,11 @@
   <outflag value="-o"/>
   <ext value=".obj"/>
   <objdir value="obj/android${OBJEXT}${ARCH}" />
+  <flag value="-pipe" unless="HXCPP_NO_PIPE"/>
+  <flag value="-fno-math-errno" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
+  <pch value="gcc" if="HXCPP_PCH"/>
 </compiler>
 
 
@@ -199,6 +204,9 @@
   </section>
   <lib name="-llog"/>
   <lib name="-ldl"/>
+  <flag value="-fuse-ld=${HXCPP_LINKER}" if="HXCPP_LINKER"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
 </linker>
 
 
@@ -240,6 +248,9 @@
   <lib name="${ANDROID_NDK_ROOT}/platforms/${PLATFORM}/${PLATFORM_ARCH}/usr/lib/crtend_android.o"/>
   <lib name="-llog"/>
   <lib name="-ldl"/>
+  <flag value="-fuse-ld=${HXCPP_LINKER}" if="HXCPP_LINKER"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
 </linker>
 
 </xml>

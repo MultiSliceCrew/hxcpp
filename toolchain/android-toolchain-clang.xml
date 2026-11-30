@@ -81,6 +81,11 @@
   <flag value="-Wno-return-type-c-linkage" />
   <flag value="-Wno-parentheses" />
   
+  <flag value="-pipe" unless="HXCPP_NO_PIPE"/>
+  <flag value="-fno-math-errno" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
+  <pch value="gcc" if="HXCPP_PCH"/>
 </compiler>
 
 
@@ -118,6 +123,9 @@
   <lib name="-llog"/>
   <ext value=".so"/>
 
+  <flag value="-fuse-ld=${HXCPP_LINKER}" if="HXCPP_LINKER"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
 </linker>
 
 <linker id="exe" exe="clang++" >
@@ -136,6 +144,9 @@
 
   <lib name="-llog" />
 
+  <flag value="-fuse-ld=${HXCPP_LINKER}" if="HXCPP_LINKER"/>
+  <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
+  <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
 </linker>
 
 </xml>

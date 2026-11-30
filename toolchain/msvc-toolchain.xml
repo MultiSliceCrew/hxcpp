@@ -73,6 +73,7 @@
   <!-- standard optimization flags -->
   <flag value="-Od" if="debug" tag="optim-std" />
   <flag value="-O2" unless="debug" tag="optim-std" />
+  <flag value="-Ob3" if="HXCPP_OPTIMIZE_SPEED MSVC17+" unless="debug" tag="optim-std" />
   <section if="HXCPP_DEBUG_LINK">
      <flag value="-Zi" unless="HXCPP_COMPILE_CACHE" tag="optim-std" />
      <flag value="-Z7" if="HXCPP_COMPILE_CACHE" tag="optim-std" />
@@ -118,6 +119,7 @@
   <rcflag value="-nologo" />
 
   <getversion value="cl.exe"/>
+  <pch value="msvc" if="HXCPP_PCH"/>
 </compiler>
 
 <linker id="dll" exe="link.exe" if="windows">
