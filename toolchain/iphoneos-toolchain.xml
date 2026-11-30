@@ -29,7 +29,8 @@
   <pchflag value="c++-header" />
 
   <flag value="-g" if="HXCPP_DEBUG_LINK"/>
-  <flag value="-O2" unless="debug"/>
+  <flag value="-O2" unless="debug || HXCPP_OPTIMIZE_SPEED"/>
+  <flag value="-O3" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
   <flag value="-arch"/>
   <flag value="armv6" if="HXCPP_ARMV6" />
   <flag value="armv7" if="HXCPP_ARMV7" />

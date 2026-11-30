@@ -36,8 +36,9 @@
   <flag value="-Wno-overflow" />
   <cppflag value="-Wno-invalid-offsetof" />
   <flag value="-g" if="HXCPP_DEBUG_LINK"/>
-  <flag value="-O2" unless="debug||O3"/>
-  <flag value="-O3" if="O3"/>
+  <flag value="-O2" unless="debug||O3||HXCPP_OPTIMIZE_SPEED"/>
+  <flag value="-O3" if="O3||HXCPP_OPTIMIZE_SPEED" unless="debug"/>
+  <flag value="-march=native" if="HXCPP_NATIVE_ARCH" unless="xcompile"/>
   <include name="toolchain/common-defines.xml" />
   <flag value="-DHX_WINDOWS"/>
   <flag value="-DHXCPP_BIG_ENDIAN" if="HXCPP_BIG_ENDIAN"/>
