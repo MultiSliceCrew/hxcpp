@@ -489,7 +489,8 @@ class Compiler
          if (!isRc && !asm && !nvcc)
          {
             var launcher = BuildTool.getCompilerLauncher();
-            if (launcher!=null)
+            var exeName = Path.withoutDirectory(exe).toLowerCase();
+            if (launcher!=null && exeName!="xcrun" && exeName!="xcrun.exe")
             {
                args.unshift(exe);
                exe = launcher;
