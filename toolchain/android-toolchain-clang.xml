@@ -82,6 +82,7 @@
   <flag value="-Wno-parentheses" />
   
   <flag value="-pipe" unless="HXCPP_NO_PIPE"/>
+  <flag value="-gsplit-dwarf" if="HXCPP_SPLIT_DWARF"/>
   <flag value="-fno-math-errno" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
   <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
   <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>

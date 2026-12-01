@@ -486,6 +486,16 @@ class Compiler
             printMutex.release();
          }
 
+         if (!isRc && !asm && !nvcc)
+         {
+            var launcher = BuildTool.getCompilerLauncher();
+            if (launcher!=null)
+            {
+               args.unshift(exe);
+               exe = launcher;
+            }
+         }
+
          if (inTid >= 0)
          {
             if (BuildTool.threadExitCode == 0)

@@ -227,6 +227,8 @@ class BuildTool
          parseXML(xml,"",false);
          popFile();
 
+         chooseFastLinker(mDefines);
+
          include("toolchain/" + mDefines.get("toolchain") + "-toolchain.xml", false);
 
 
@@ -1545,6 +1547,89 @@ class BuildTool
    public static function isMingw()
    {
       return instance.mDefines.get("toolchain")=="mingw";
+   }
+
+   static var sLauncherChecked = false;
+   static var sLauncher:String = null;
+
+   public static function findProgram(inName:String):String
+   {
+      var path = Sys.getEnv("PATH");
+      if (path==null)
+         return null;
+      var separator = isWindows ? ";" : ":";
+      var names = isWindows ? [inName + ".exe", inName] : [inName];
+      for (dir in path.split(separator))
+      {
+         if (dir=="")
+            continue;
+         for (name in names)
+         {
+            var full = dir + "/" + name;
+            if (FileSystem.exists(full) && !FileSystem.isDirectory(full))
+               return full;
+         }
+      }
+      return null;
+   }
+
+   public static function getCompilerLauncher():String
+   {
+      if (sLauncherChecked)
+         return sLauncher;
+      sLauncherChecked = true;
+
+      var defs = instance.mDefines;
+      var launcher = defs.exists("HXCPP_COMPILER_LAUNCHER") ? defs.get("HXCPP_COMPILER_LAUNCHER") : Sys.getEnv("HXCPP_COMPILER_LAUNCHER");
+
+      if ((launcher==null || launcher=="") && (defs.exists("HXCPP_CCACHE") || Sys.getEnv("HXCPP_CCACHE")!=null))
+      {
+         for (name in ["sccache", "ccache"])
+         {
+            if (findProgram(name)!=null)
+            {
+               launcher = name;
+               break;
+            }
+         }
+         if (launcher==null)
+            Log.warn("HXCPP_CCACHE is set but neither sccache nor ccache was found in PATH");
+      }
+
+      if (launcher==null || launcher=="")
+         return null;
+
+      if (launcher.indexOf("ccache")>=0 && defs.exists("HXCPP_PCH") && Sys.getEnv("CCACHE_SLOPPINESS")==null)
+         Sys.putEnv("CCACHE_SLOPPINESS", "pch_defines,time_macros,include_file_mtime,include_file_ctime");
+
+      Log.setup('${Log.YELLOW}Using compiler launcher: $launcher${Log.NORMAL}');
+      sLauncher = launcher;
+      return sLauncher;
+   }
+
+   function chooseFastLinker(defs:Hash<String>)
+   {
+      if (defs.exists("HXCPP_LINKER") || !(defs.exists("HXCPP_FAST_LINK") || Sys.getEnv("HXCPP_FAST_LINK")!=null))
+         return;
+
+      var toolchain = defs.get("toolchain");
+      var candidates = switch(toolchain)
+      {
+         case "linux": [ ["mold","mold"], ["ld.lld","lld"], ["ld.gold","gold"] ];
+         case "mingw": [ ["ld.lld","lld"] ];
+         case "mac", "iphoneos", "iphonesim", "appletvos", "appletvsim": [ ["ld64.lld","lld"] ];
+         default: [];
+      };
+
+      for (candidate in candidates)
+      {
+         if (findProgram(candidate[0])!=null)
+         {
+            defs.set("HXCPP_LINKER", candidate[1]);
+            Log.setup('${Log.YELLOW}Using fast linker: ${candidate[1]}${Log.NORMAL}');
+            return;
+         }
+      }
    }
 
    public static function getNvcc()
