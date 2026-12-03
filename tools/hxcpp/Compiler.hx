@@ -394,7 +394,7 @@ class Compiler
             obj_name = cacheName;
          }
 
-         if (FileSystem.exists(cacheName))
+         if (FileSystem.exists(cacheName) && (isRc || CompileCache.checkObject(cacheName, mExt)))
          {
             var newer = true;
             if (pchTimeStamp!=null || inFile.mGroup.mRespectTimestamp)
@@ -412,6 +412,7 @@ class Compiler
                if (!useCacheInPlace)
                   sys.io.File.copy(cacheName, obj_name);
                found = true;
+               CompileCache.countReused();
             }
          }
       }
@@ -423,6 +424,9 @@ class Compiler
 
          var tmpFile:String = null;
          var delayedFilename:String = null;
+         var finalName = obj_name;
+         if (cacheName!=null && useCacheInPlace && !isRc)
+            obj_name = cacheName + ".part" + (inTid < 0 ? 0 : inTid);
 
          if (inFile.mEmbedName!=null)
          {
@@ -523,6 +527,31 @@ class Compiler
                //throw "Error : " + result + " - build cancelled";
             }
          }
+
+         if (obj_name != finalName)
+         {
+            var failed = inTid >= 0 && BuildTool.threadExitCode != 0;
+            if (!failed && FileSystem.exists(obj_name))
+            {
+               try
+               {
+                  if (FileSystem.exists(finalName))
+                     FileSystem.deleteFile(finalName);
+                  FileSystem.rename(obj_name, finalName);
+               }
+               catch(e:Dynamic)
+               {
+                  sys.io.File.copy(obj_name, finalName);
+                  FileSystem.deleteFile(obj_name);
+               }
+            }
+            else if (FileSystem.exists(obj_name))
+               FileSystem.deleteFile(obj_name);
+            obj_name = finalName;
+         }
+
+         if (cacheName!=null)
+            CompileCache.countCompiled();
 
          if (cacheName!=null && !useCacheInPlace)
          {

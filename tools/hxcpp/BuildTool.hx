@@ -506,7 +506,9 @@ class BuildTool
          {
             var obj_name = mCompiler.getCachedObjName(file);
             groupObjs.push(obj_name);
-            var outOfDate = groupIsOutOfDate || file.isOutOfDate(obj_name, dependDebug);
+            var outOfDate = groupIsOutOfDate || !CompileCache.checkObject(obj_name, mCompiler.mExt) || file.isOutOfDate(obj_name, dependDebug);
+            if (!outOfDate && CompileCache.hasCache)
+               CompileCache.countReused();
             if (outOfDate)
             {
                if (dependDebug!=null)
@@ -727,6 +729,9 @@ class BuildTool
             var manifest = mDefines.get("manifestFile");
             if (manifest!=null)
                extraDeps.push(manifest);
+
+            if (CompileCache.hasCache && (CompileCache.reused + CompileCache.compiled) > 0)
+               Log.info('${Log.YELLOW}${CompileCache.summary()}${Log.NORMAL}');
 
             var linker = mLinkers.get(target.mToolID);
             var output = linker.link(target,objs, mCompiler, extraDeps);

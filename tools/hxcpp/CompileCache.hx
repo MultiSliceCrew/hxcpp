@@ -4,12 +4,163 @@ class CompileCache
 {
    public static var hasCache = false;
    public static var compileCache:String;
+   public static var verifyObjects = true;
+   public static var reused = 0;
+   public static var compiled = 0;
+   public static var repaired = 0;
+
+   static var statsMutex = new sys.thread.Mutex();
+
+   public static function countReused()
+   {
+      statsMutex.acquire();
+      reused++;
+      statsMutex.release();
+   }
+
+   public static function countCompiled()
+   {
+      statsMutex.acquire();
+      compiled++;
+      statsMutex.release();
+   }
+
+   public static function countRepaired()
+   {
+      statsMutex.acquire();
+      repaired++;
+      statsMutex.release();
+   }
+
+   public static function summary():String
+   {
+      var total = reused + compiled;
+      var rate = total == 0 ? 0 : Math.round(reused * 100 / total);
+      var text = 'Compile cache: $reused reused, $compiled compiled ($rate% hit)';
+      if (repaired > 0)
+         text += ', $repaired broken objects rebuilt';
+      return text;
+   }
+
+   static function readU16(b:haxe.io.Bytes, pos:Int, little:Bool):Int
+   {
+      return little ? b.get(pos) | (b.get(pos + 1) << 8) : (b.get(pos) << 8) | b.get(pos + 1);
+   }
+
+   static function readU32(b:haxe.io.Bytes, pos:Int, little:Bool):Float
+   {
+      var v:Float = 0;
+      for (i in 0...4)
+         v = v * 256 + b.get(little ? pos + 3 - i : pos + i);
+      return v;
+   }
+
+   static function readU64(b:haxe.io.Bytes, pos:Int, little:Bool):Float
+   {
+      var high = readU32(b, little ? pos + 4 : pos, little);
+      var low = readU32(b, little ? pos : pos + 4, little);
+      return high * 4294967296.0 + low;
+   }
+
+   public static function objectProblem(inPath:String):String
+   {
+      var size:Float = 0;
+      try
+      {
+         size = FileSystem.stat(inPath).size;
+      }
+      catch(e:Dynamic)
+      {
+         return "missing";
+      }
+      if (size < 16)
+         return "empty or truncated";
+
+      var head:haxe.io.Bytes = null;
+      try
+      {
+         var input = sys.io.File.read(inPath, true);
+         head = input.read(Std.int(Math.min(size, 64)));
+         input.close();
+      }
+      catch(e:Dynamic)
+      {
+         return "unreadable";
+      }
+
+      var b0 = head.get(0), b1 = head.get(1), b2 = head.get(2), b3 = head.get(3);
+
+      if (b0 == 0x7f && b1 == 0x45 && b2 == 0x4c && b3 == 0x46)
+      {
+         var is64 = head.get(4) == 2;
+         var little = head.get(5) != 2;
+         if (head.length < (is64 ? 64 : 52))
+            return "truncated ELF header";
+         var shoff = is64 ? readU64(head, 0x28, little) : readU32(head, 0x20, little);
+         var shentsize = readU16(head, is64 ? 0x3a : 0x2e, little);
+         var shnum = readU16(head, is64 ? 0x3c : 0x30, little);
+         if (shoff > 0 && shoff + shentsize * shnum > size)
+            return "truncated ELF object";
+         return null;
+      }
+
+      if ((b0 == 0xfe && b1 == 0xed && b2 == 0xfa && (b3 == 0xce || b3 == 0xcf)) ||
+          ((b0 == 0xce || b0 == 0xcf) && b1 == 0xfa && b2 == 0xed && b3 == 0xfe) ||
+          (b0 == 0xca && b1 == 0xfe && b2 == 0xba && b3 == 0xbe))
+         return null;
+
+      if ((b0 == 0x42 && b1 == 0x43 && b2 == 0xc0 && b3 == 0xde) || (b0 == 0xde && b1 == 0xc0 && b2 == 0x17 && b3 == 0x0b))
+         return null;
+
+      if (b0 == 0x00 && b1 == 0x61 && b2 == 0x73 && b3 == 0x6d)
+         return null;
+
+      if (b0 == 0x00 && b1 == 0x00 && b2 == 0xff && b3 == 0xff)
+         return null;
+
+      var machine = b0 | (b1 << 8);
+      if (machine == 0x8664 || machine == 0x014c || machine == 0xaa64 || machine == 0x01c4 || machine == 0xa641 || machine == 0x0200)
+         return null;
+
+      var allZero = true;
+      for (i in 0...head.length)
+         if (head.get(i) != 0)
+         {
+            allZero = false;
+            break;
+         }
+      if (allZero)
+         return "filled with zeros";
+
+      return "unknown file type";
+   }
+
+   public static function checkObject(inPath:String, inExt:String):Bool
+   {
+      if (!verifyObjects || !FileSystem.exists(inPath))
+         return true;
+      var ext = inExt.toLowerCase();
+      if (ext != ".o" && ext != ".obj")
+         return true;
+      var problem = objectProblem(inPath);
+      if (problem == null)
+         return true;
+      Log.warn('Rebuilding broken cached object ($problem): $inPath');
+      try
+      {
+         FileSystem.deleteFile(inPath);
+      }
+      catch(e:Dynamic) { }
+      countRepaired();
+      return false;
+   }
 
 
    public static function init(inDefines:Map<String, String>) : Bool
    {
       compileCache = "";
       hasCache = false;
+      verifyObjects = !inDefines.exists("HXCPP_NO_CACHE_VERIFY") && Sys.getEnv("HXCPP_NO_CACHE_VERIFY") == null;
 
       if (inDefines.exists("HXCPP_COMPILE_CACHE"))
       {

@@ -53,3 +53,15 @@ haxelib run hxcpp cache list
 To get an idea of cache usage.
 
 
+
+## Broken objects
+
+Objects in the compile cache are checked before they are reused. An object that is empty, filled with zeros, cut short (an ELF file smaller than its section table), or not a known object format (ELF, Mach-O, COFF, LLVM bitcode or WebAssembly) is deleted and compiled again, with a warning.
+
+This fixes links that fail with errors like `mold: fatal: ... unknown file type` or `file truncated` after a cache was saved from a build that was cancelled or crashed.
+
+Objects are now compiled to a temporary `.part` file and renamed into the cache only after the compiler succeeds, so a cancelled build no longer leaves half-written objects in the cache.
+
+Before linking, the build prints how many objects came from the cache, how many were compiled and how many broken objects were rebuilt.
+
+Define `HXCPP_NO_CACHE_VERIFY` (or set it in the environment) to skip the checks.
