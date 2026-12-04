@@ -382,6 +382,7 @@ class ProcessManager
       ~/Killed signal terminated program/i,
       ~/internal compiler error: Killed/i,
       ~/unable to execute command: Killed/i,
+      ~/frontend command failed due to signal/i,
       ~/terminated by signal (9|SIGKILL)/i,
       ~/out of memory/i,
       ~/cannot allocate memory/i,
