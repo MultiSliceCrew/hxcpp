@@ -501,6 +501,7 @@ class Compiler
             }
          }
 
+         var compileStart = haxe.Timer.stamp();
          if (inTid >= 0)
          {
             if (BuildTool.threadExitCode == 0)
@@ -527,6 +528,7 @@ class Compiler
                //throw "Error : " + result + " - build cancelled";
             }
          }
+         CompileCache.recordTime(inFile.mName, haxe.Timer.stamp() - compileStart);
 
          if (obj_name != finalName)
          {

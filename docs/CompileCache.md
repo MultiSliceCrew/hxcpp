@@ -65,3 +65,12 @@ Objects are now compiled to a temporary `.part` file and renamed into the cache 
 Before linking, the build prints how many objects came from the cache, how many were compiled and how many broken objects were rebuilt.
 
 Define `HXCPP_NO_CACHE_VERIFY` (or set it in the environment) to skip the checks.
+
+
+## Build order and timing
+
+Files that need compiling are started largest first, so the biggest files do not end up running alone at the end of a parallel build. Define `HXCPP_KEEP_COMPILE_ORDER` to keep the order from the build files.
+
+Set `HXCPP_SLOWEST` (as a define or in the environment) to print the total compile time and the slowest files before linking. `HXCPP_SLOWEST=20` lists twenty files, any other value lists ten.
+
+On macOS the number of compile threads now comes from `sysctl hw.logicalcpu`, which answers right away, instead of `system_profiler`, which could take several seconds on every build step.

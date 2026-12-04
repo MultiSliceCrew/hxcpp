@@ -519,6 +519,9 @@ class BuildTool
          }
          var someCompiled = to_be_compiled.length > 0;
 
+         if (to_be_compiled.length > 1 && !mDefines.exists("HXCPP_KEEP_COMPILE_ORDER"))
+            sortLargestFirst(to_be_compiled);
+
          var pchStamp:Null<Float> = null;
          if (group.mPrecompiledHeader!="")
          {
@@ -732,6 +735,15 @@ class BuildTool
 
             if (CompileCache.hasCache && (CompileCache.reused + CompileCache.compiled) > 0)
                Log.info('${Log.YELLOW}${CompileCache.summary()}${Log.NORMAL}');
+
+            var slowestVar = mDefines.exists("HXCPP_SLOWEST") ? mDefines.get("HXCPP_SLOWEST") : Sys.getEnv("HXCPP_SLOWEST");
+            if (slowestVar != null && slowestVar != "0")
+            {
+               var count = Std.parseInt(slowestVar);
+               var report = CompileCache.timeReport(count == null || count < 1 ? 10 : count);
+               if (report != "")
+                  Log.info('${Log.YELLOW}${report}${Log.NORMAL}');
+            }
 
             var linker = mLinkers.get(target.mToolID);
             var output = linker.link(target,objs, mCompiler, extraDeps);
@@ -1482,6 +1494,26 @@ class BuildTool
 
 
    // Setting HXCPP_COMPILE_THREADS to 2x number or cores can help with hyperthreading
+   static function sortLargestFirst(files:Array<File>)
+   {
+      var sizes = new Map<String,Float>();
+      for(file in files)
+      {
+         var size:Float = 0;
+         try
+         {
+            size = FileSystem.stat(file.mDir + file.mName).size;
+         }
+         catch(e:Dynamic) { }
+         sizes.set(file.mDir + file.mName, size);
+      }
+      files.sort(function(a,b) {
+         var sa = sizes.get(a.mDir + a.mName);
+         var sb = sizes.get(b.mDir + b.mName);
+         return sa < sb ? 1 : (sa > sb ? -1 : 0);
+      });
+   }
+
    public static function getNumberOfProcesses():Int
    {
       var cache = Log.verbose;
@@ -1510,6 +1542,11 @@ class BuildTool
          }
       }
       else if (isMac)
+      {
+         result = ProcessManager.runProcessLine("", "/usr/sbin/sysctl", [ "-n", "hw.logicalcpu" ], true, false, true, true);
+      }
+
+      if (isMac && (result == null || Std.parseInt(result) == null || Std.parseInt(result) < 1))
       {
          var cores = ~/Total Number of Cores: (\d+)/;
          var output = ProcessManager.runProcess("", "/usr/sbin/system_profiler", [ "-detailLevel", "full", "SPHardwareDataType" ], true, false, true, true);

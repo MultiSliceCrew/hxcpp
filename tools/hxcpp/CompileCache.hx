@@ -32,6 +32,37 @@ class CompileCache
       statsMutex.release();
    }
 
+   static var times = new Array<{name:String, seconds:Float}>();
+   public static var totalSeconds:Float = 0;
+
+   public static function recordTime(inName:String, inSeconds:Float)
+   {
+      statsMutex.acquire();
+      times.push({name: inName, seconds: inSeconds});
+      totalSeconds += inSeconds;
+      statsMutex.release();
+   }
+
+   public static function slowest(inCount:Int):Array<{name:String, seconds:Float}>
+   {
+      statsMutex.acquire();
+      var sorted = times.copy();
+      statsMutex.release();
+      sorted.sort(function(a,b) return a.seconds < b.seconds ? 1 : (a.seconds > b.seconds ? -1 : 0));
+      return sorted.slice(0, inCount);
+   }
+
+   public static function timeReport(inCount:Int):String
+   {
+      var list = slowest(inCount);
+      if (list.length == 0)
+         return "";
+      var lines = ['Compile time: ${Math.round(totalSeconds * 10) / 10}s over ${times.length} files, slowest:'];
+      for (entry in list)
+         lines.push('  ${Math.round(entry.seconds * 100) / 100}s ${entry.name}');
+      return lines.join("\n");
+   }
+
    public static function summary():String
    {
       var total = reused + compiled;
