@@ -74,3 +74,18 @@ Files that need compiling are started largest first, so the biggest files do not
 Set `HXCPP_SLOWEST` (as a define or in the environment) to print the total compile time and the slowest files before linking. `HXCPP_SLOWEST=20` lists twenty files, any other value lists ten.
 
 On macOS the number of compile threads now comes from `sysctl hw.logicalcpu`, which answers right away, instead of `system_profiler`, which could take several seconds on every build step.
+
+
+## Out of memory retries
+
+When the compiler is killed because the machine ran out of memory (for example `Killed signal terminated program cc1plus`, `clang frontend command failed due to signal`, `out of memory`, or MSVC `C1060`), the file is compiled again by itself while the other threads keep going. Other errors are reported right away as before.
+
+Set `HXCPP_COMPILE_RETRIES` to change how many times a file is retried. The default is 1, and 0 turns retries off.
+
+## Memory aware threads
+
+Set `HXCPP_MEM_PER_JOB_MB` to the memory one compile needs, and the thread count is lowered so the jobs fit in the free memory. Free memory comes from `/proc/meminfo` on Linux and from 70% of `hw.memsize` on macOS. It is ignored when `HXCPP_COMPILE_THREADS` is set.
+
+## Build report
+
+Set `HXCPP_BUILD_REPORT` to a file path to write a JSON report before each link, with the target, thread count, cache stats, total compile time and every file's compile time, slowest first. Each link adds an entry to the array in the file, so one build of several targets keeps them all.

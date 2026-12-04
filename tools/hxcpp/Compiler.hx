@@ -506,7 +506,7 @@ class Compiler
          {
             if (BuildTool.threadExitCode == 0)
             {
-               var err = ProcessManager.runProcessThreaded(exe, args, null);
+               var err = ProcessManager.runCompileProcess(exe, args, null);
                cleanTmp(tmpFile);
                if (err!=0)
                {
@@ -518,7 +518,7 @@ class Compiler
          }
          else
          {
-            var result = ProcessManager.runProcessThreaded(exe, args, null);
+            var result = ProcessManager.runCompileProcess(exe, args, null);
             cleanTmp(tmpFile);
             if (result!=0)
             {

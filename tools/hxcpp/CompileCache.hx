@@ -63,6 +63,43 @@ class CompileCache
       return lines.join("\n");
    }
 
+   public static function writeReport(inPath:String, inTarget:String, inThreads:Int)
+   {
+      statsMutex.acquire();
+      var files = times.copy();
+      statsMutex.release();
+      files.sort(function(a,b) return a.seconds < b.seconds ? 1 : (a.seconds > b.seconds ? -1 : 0));
+      var report = {
+         target: inTarget,
+         threads: inThreads,
+         reused: reused,
+         compiled: compiled,
+         repaired: repaired,
+         compileSeconds: Math.round(totalSeconds * 100) / 100,
+         files: [for (entry in files) {name: entry.name, seconds: Math.round(entry.seconds * 1000) / 1000}]
+      };
+      try
+      {
+         var reports:Array<Dynamic> = [];
+         if (FileSystem.exists(inPath))
+         {
+            var previous:Dynamic = haxe.Json.parse(sys.io.File.getContent(inPath));
+            if (Std.isOfType(previous, Array))
+               reports = previous;
+         }
+         reports.push(report);
+         var dir = haxe.io.Path.directory(inPath);
+         if (dir != "" && !FileSystem.exists(dir))
+            PathManager.mkdir(dir);
+         sys.io.File.saveContent(inPath, haxe.Json.stringify(reports, null, "  "));
+         Log.info('${Log.YELLOW}Build report written to $inPath${Log.NORMAL}');
+      }
+      catch(e:Dynamic)
+      {
+         Log.warn('Could not write the build report to $inPath: $e');
+      }
+   }
+
    public static function summary():String
    {
       var total = reused + compiled;

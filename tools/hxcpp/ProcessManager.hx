@@ -374,7 +374,99 @@ class ProcessManager
    }
 
    // This function will return 0 on success, or non-zero error code
-   public static function runProcessThreaded(command:String, args:Array<String>, inText:String = null):Int
+   static var lastFailure = new sys.thread.Tls<String>();
+   static var retryLock = new sys.thread.Mutex();
+   public static var compileRetries = 1;
+
+   static var transientPatterns = [
+      ~/Killed signal terminated program/i,
+      ~/internal compiler error: Killed/i,
+      ~/unable to execute command: Killed/i,
+      ~/terminated by signal (9|SIGKILL)/i,
+      ~/out of memory/i,
+      ~/cannot allocate memory/i,
+      ~/virtual memory exhausted/i,
+      ~/std::bad_alloc/i,
+      ~/Resource temporarily unavailable/i,
+      ~/C1060|C1076|C3859/,
+      ~/LLVM ERROR: out of memory/i,
+      ~/Text file busy/i
+   ];
+
+   public static function isTransientFailure(inCode:Int, inText:String):Bool
+   {
+      if (inCode == 137 || inCode == -9 || inCode == 9)
+         return true;
+      if (inText == null)
+         return false;
+      for (pattern in transientPatterns)
+         if (pattern.match(inText))
+            return true;
+      return false;
+   }
+
+   public static function runCompileProcess(command:String, args:Array<String>, inText:String = null):Int
+   {
+      var attempt = 0;
+      while(true)
+      {
+         var quiet = attempt < compileRetries;
+         var code = attempt == 0 ? runProcessThreaded(command, args, inText, quiet) : runRetry(command, args, inText, quiet);
+         if (code == 0 || !quiet)
+            return code;
+
+         var text = lastFailure.value;
+         lastFailure.value = null;
+         if (BuildTool.threadExitCode != 0 || !isTransientFailure(code, text))
+         {
+            reportFailure(command, args, text);
+            return code;
+         }
+
+         attempt++;
+         Log.lock();
+         Log.info('${Log.YELLOW}The compiler was stopped, likely out of memory. Retrying alone (attempt $attempt of $compileRetries)${Log.NORMAL}');
+         Log.unlock();
+      }
+      return -1;
+   }
+
+   static function runRetry(command:String, args:Array<String>, inText:String, quiet:Bool):Int
+   {
+      retryLock.acquire();
+      var code = 0;
+      try
+      {
+         code = runProcessThreaded(command, args, inText, quiet);
+      }
+      catch(e:Dynamic)
+      {
+         retryLock.release();
+         throw e;
+      }
+      retryLock.release();
+      return code;
+   }
+
+   static function reportFailure(command:String, args:Array<String>, text:String)
+   {
+      if (BuildTool.threadExitCode != 0)
+         return;
+      Log.lock();
+      var message = "";
+      if (Log.verbose)
+      {
+         Log.println("");
+         message += "Error while running command\n";
+         message += formatMessage(command,args) + "\n\n";
+      }
+      if (text != null)
+         message += text;
+      Log.error(message,"",null,false);
+      Log.unlock();
+   }
+
+   public static function runProcessThreaded(command:String, args:Array<String>, inText:String = null, inQuietError:Bool = false):Int
    {
       args = dup(args);
       command = combineCommand(command,args);
@@ -471,6 +563,16 @@ class ProcessManager
       
       if (code != 0)
       {
+         if (inQuietError)
+         {
+            var text = "";
+            if (output.length > 0)
+               text += output.join("\n") + "\n";
+            if (errOut != null)
+               text += errOut.join("\n") + '${Log.NORMAL}';
+            lastFailure.value = text;
+            return code;
+         }
          if (BuildTool.threadExitCode == 0)
          {
             Log.lock();

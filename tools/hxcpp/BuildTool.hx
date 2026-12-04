@@ -374,11 +374,18 @@ class BuildTool
 
             if (thread_var == null)
             {
-               sCompileThreadCount = getNumberOfProcesses();
+               sCompileThreadCount = limitByMemory(getNumberOfProcesses(), defs);
             }
             else
             {
                sCompileThreadCount = (Std.parseInt(thread_var)<2) ? 1 : Std.parseInt(thread_var);
+            }
+
+            var retries = defs.exists("HXCPP_COMPILE_RETRIES") ? defs.get("HXCPP_COMPILE_RETRIES") : Sys.getEnv("HXCPP_COMPILE_RETRIES");
+            if (retries != null)
+            {
+               var count = Std.parseInt(retries);
+               ProcessManager.compileRetries = count == null || count < 0 ? 0 : count;
             }
          }
          if (sCompileThreadCount>1 && sThreadPool==null)
@@ -744,6 +751,10 @@ class BuildTool
                if (report != "")
                   Log.info('${Log.YELLOW}${report}${Log.NORMAL}');
             }
+
+            var reportPath = readDefine(mDefines, "HXCPP_BUILD_REPORT");
+            if (reportPath != null && reportPath != "")
+               CompileCache.writeReport(reportPath, target.mOutput, sCompileThreadCount);
 
             var linker = mLinkers.get(target.mToolID);
             var output = linker.link(target,objs, mCompiler, extraDeps);
@@ -1512,6 +1523,58 @@ class BuildTool
          var sb = sizes.get(b.mDir + b.mName);
          return sa < sb ? 1 : (sa > sb ? -1 : 0);
       });
+   }
+
+   static function readDefine(defs:Map<String,String>, name:String):String
+   {
+      return defs.exists(name) ? defs.get(name) : Sys.getEnv(name);
+   }
+
+   public static function getAvailableMemoryMB():Float
+   {
+      try
+      {
+         if (isLinux && FileSystem.exists("/proc/meminfo"))
+         {
+            var available = ~/MemAvailable:\s+(\d+)\s+kB/;
+            var input = sys.io.File.read("/proc/meminfo", false);
+            var text = input.readAll().toString();
+            input.close();
+            if (available.match(text))
+               return Std.parseFloat(available.matched(1)) / 1024;
+         }
+         else if (isMac)
+         {
+            var cache = Log.verbose;
+            Log.verbose = false;
+            var total = ProcessManager.runProcessLine("", "/usr/sbin/sysctl", [ "-n", "hw.memsize" ], true, false, true, true);
+            Log.verbose = cache;
+            if (total != null && Std.parseFloat(total) > 0)
+               return Std.parseFloat(total) / (1024 * 1024) * 0.7;
+         }
+      }
+      catch(e:Dynamic) { }
+      return -1;
+   }
+
+   static function limitByMemory(inThreads:Int, defs:Map<String,String>):Int
+   {
+      var perJob = readDefine(defs, "HXCPP_MEM_PER_JOB_MB");
+      if (perJob == null)
+         return inThreads;
+      var needed = Std.parseFloat(perJob);
+      if (Math.isNaN(needed) || needed <= 0)
+         return inThreads;
+      var available = getAvailableMemoryMB();
+      if (available <= 0)
+         return inThreads;
+      var limit = Std.int(Math.max(1, Math.floor(available / needed)));
+      if (limit < inThreads)
+      {
+         Log.info('${Log.YELLOW}Limiting compile threads to $limit for ${Math.round(available)}MB of free memory${Log.NORMAL}');
+         return limit;
+      }
+      return inThreads;
    }
 
    public static function getNumberOfProcesses():Int
