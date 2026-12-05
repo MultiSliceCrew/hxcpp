@@ -234,7 +234,23 @@ enum
    MEM_INFO_RESERVED = 1,
    MEM_INFO_CURRENT = 2,
    MEM_INFO_LARGE = 3,
+   MEM_INFO_COLLECTIONS = 10,
+   MEM_INFO_MAJOR_COLLECTIONS = 11,
+   MEM_INFO_LAST_PAUSE_MS = 12,
+   MEM_INFO_TOTAL_PAUSE_MS = 13,
+   MEM_INFO_MAX_PAUSE_MS = 14,
+   MEM_INFO_SECONDS_SINCE_COLLECT = 15,
+   MEM_INFO_COMPACTIONS = 16,
+   MEM_INFO_RESET_PAUSE_STATS = 17,
 };
+
+static int sgGcCollections = 0;
+static int sgGcMajorCollections = 0;
+static int sgGcCompactions = 0;
+static double sgGcLastPause = 0;
+static double sgGcTotalPause = 0;
+static double sgGcMaxPause = 0;
+static double sgGcLastCollectTime = 0;
 
 enum GcMode
 {
@@ -4864,6 +4880,7 @@ public:
       #endif
 
       STAMP(t0)
+      double gcStatsStart = __hxcpp_time_stamp();
 
       // We are the collector - all must wait for us
       LocalAllocator *this_local = 0;
@@ -5399,6 +5416,18 @@ public:
         #endif
       #endif
 
+
+      double gcStatsEnd = __hxcpp_time_stamp();
+      sgGcLastPause = (gcStatsEnd - gcStatsStart) * 1000.0;
+      sgGcTotalPause += sgGcLastPause;
+      if (sgGcLastPause > sgGcMaxPause)
+         sgGcMaxPause = sgGcLastPause;
+      sgGcLastCollectTime = gcStatsEnd;
+      sgGcCollections++;
+      if (inMajor)
+         sgGcMajorCollections++;
+      if (inForceCompact)
+         sgGcCompactions++;
 
       PROFILE_COLLECT_SUMMARY_END;
    }
@@ -6993,6 +7022,24 @@ double __hxcpp_gc_mem_info(int inWhich)
          return (double)sGlobalAlloc->MemCurrent();
       case MEM_INFO_LARGE:
          return (double)sGlobalAlloc->MemLarge();
+      case MEM_INFO_COLLECTIONS:
+         return (double)sgGcCollections;
+      case MEM_INFO_MAJOR_COLLECTIONS:
+         return (double)sgGcMajorCollections;
+      case MEM_INFO_LAST_PAUSE_MS:
+         return sgGcLastPause;
+      case MEM_INFO_TOTAL_PAUSE_MS:
+         return sgGcTotalPause;
+      case MEM_INFO_MAX_PAUSE_MS:
+         return sgGcMaxPause;
+      case MEM_INFO_SECONDS_SINCE_COLLECT:
+         return sgGcLastCollectTime > 0 ? __hxcpp_time_stamp() - sgGcLastCollectTime : -1;
+      case MEM_INFO_COMPACTIONS:
+         return (double)sgGcCompactions;
+      case MEM_INFO_RESET_PAUSE_STATS:
+         sgGcMaxPause = 0;
+         sgGcTotalPause = 0;
+         return 0;
    }
    return 0;
 }
