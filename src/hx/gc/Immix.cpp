@@ -242,6 +242,9 @@ enum
    MEM_INFO_SECONDS_SINCE_COLLECT = 15,
    MEM_INFO_COMPACTIONS = 16,
    MEM_INFO_RESET_PAUSE_STATS = 17,
+   MEM_INFO_ALLOCATED_BYTES = 18,
+   MEM_INFO_LARGE_ALLOCATED_BYTES = 19,
+   MEM_INFO_LARGE_ALLOCATIONS = 20,
 };
 
 static int sgGcCollections = 0;
@@ -251,6 +254,9 @@ static double sgGcLastPause = 0;
 static double sgGcTotalPause = 0;
 static double sgGcMaxPause = 0;
 static double sgGcLastCollectTime = 0;
+static volatile long long sgGcAllocatedBytes = 0;
+static volatile long long sgGcLargeAllocatedBytes = 0;
+static volatile long long sgGcLargeAllocations = 0;
 
 enum GcMode
 {
@@ -3257,6 +3263,8 @@ public:
       }
 
       inSize = (inSize +3) & ~3;
+      sgGcLargeAllocatedBytes += inSize;
+      sgGcLargeAllocations++;
 
       if (inSize<<1 > mLargeAllocSpace)
          mLargeAllocSpace = inSize<<1;
@@ -6368,6 +6376,7 @@ public:
             spaceStart = mCurrentRange[mCurrentHole].start;
             spaceEnd = spaceStart + mCurrentRange[mCurrentHole].length;
             #endif
+            sgGcAllocatedBytes += mCurrentRange[mCurrentHole].length;
             mCurrentHole++;
             mMoreHoles = mCurrentHole<mCurrentHoles;
 
@@ -6397,6 +6406,7 @@ public:
             spaceStart = mCurrentRange->start;
             spaceEnd = spaceStart + mCurrentRange->length;
             #endif
+            sgGcAllocatedBytes += mCurrentRange->length;
             mCurrentHole = 1;
             mMoreHoles = mCurrentHole<mCurrentHoles;
          }
@@ -7040,6 +7050,12 @@ double __hxcpp_gc_mem_info(int inWhich)
          sgGcMaxPause = 0;
          sgGcTotalPause = 0;
          return 0;
+      case MEM_INFO_ALLOCATED_BYTES:
+         return (double)(sgGcAllocatedBytes + sgGcLargeAllocatedBytes);
+      case MEM_INFO_LARGE_ALLOCATED_BYTES:
+         return (double)sgGcLargeAllocatedBytes;
+      case MEM_INFO_LARGE_ALLOCATIONS:
+         return (double)sgGcLargeAllocations;
    }
    return 0;
 }

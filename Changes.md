@@ -2,6 +2,7 @@ BrenninhoTools fork
 ------------------------------------------------------------
 
 * GC: pause statistics through Gc.memInfo64 (10 collections, 11 major, 12 last pause ms, 13 total pause ms, 14 max pause ms, 15 seconds since the last collection, 16 compactions, 17 resets the pause totals) and the hxcpp.GcStats helper
+* GC: allocation counters through Gc.memInfo64 (18 bytes handed to allocators including large blocks, 19 large bytes, 20 large allocations), with frame allocation, allocation rate and time until the next collection in hxcpp.GcStats
 * Android: release builds use -fdata-sections and link with --gc-sections and --icf=safe for smaller and faster loading libraries
 * Android: HXCPP_ANDROID_NO_GC_SECTIONS and HXCPP_ANDROID_NO_ICF turn those off
 * Android: ThinLTO with HXCPP_OPTIMIZE_LINK_INCREMENTAL, the LTO flags are passed to the linker and the ThinLTO cache uses HXCPP_COMPILE_CACHE
