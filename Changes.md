@@ -10,6 +10,7 @@ BrenninhoTools fork
 * SSL: HXCPP_SSL_CA_FILE, SSL_CERT_FILE and SSL_CERT_DIR point to a custom CA store
 * SSL: the default CA chain is parsed once and reused by every connection, set HXCPP_SSL_NO_CACHE to reload it each time
 * Sockets: host names resolve with getaddrinfo first, which is thread safe and follows the system resolver, with gethostbyname as a fallback
+* CPU: hxcpp.Cpu with core counts, max and current core frequencies, fast core detection on big.LITTLE chips, pinning the current thread to cores, thread names, thread and process CPU time, the current core and thread priority, and hxcpp.CpuLoad for the share of time a thread spends on the CPU
 * Android: HXCPP_ANDROID_SHARED_STL links against libc++_shared.so instead of the static C++ runtime, for apps that already ship it with a native library such as libVLC
 
 
