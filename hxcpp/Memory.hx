@@ -1,0 +1,329 @@
+package hxcpp;
+
+enum abstract MemoryPressure(Int) to Int
+{
+   var Normal = 0;
+   var Moderate = 1;
+   var Critical = 2;
+}
+
+#if cpp
+@:cppFileCode('
+#if defined(_WIN32)
+#include <windows.h>
+#include <psapi.h>
+#if defined(_MSC_VER)
+#pragma comment(lib, "psapi.lib")
+#endif
+#elif defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#if defined(__has_include)
+#if __has_include(<os/proc.h>)
+#include <os/proc.h>
+#define HXCPP_MEM_HAS_OS_PROC 1
+#endif
+#endif
+#else
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/resource.h>
+#endif
+
+static double hxcpp_mem_resident()
+{
+#if defined(_WIN32)
+   PROCESS_MEMORY_COUNTERS counters;
+   if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) return 0;
+   return (double)counters.WorkingSetSize;
+#elif defined(__APPLE__)
+   task_vm_info_data_t info;
+   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+   if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS)
+      return (double)info.phys_footprint;
+   mach_task_basic_info_data_t basic;
+   count = MACH_TASK_BASIC_INFO_COUNT;
+   if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&basic, &count) != KERN_SUCCESS) return 0;
+   return (double)basic.resident_size;
+#else
+   FILE *file = fopen("/proc/self/statm", "r");
+   if (!file) return 0;
+   long pages = 0, resident = 0;
+   int read = fscanf(file, "%ld %ld", &pages, &resident);
+   fclose(file);
+   if (read != 2) return 0;
+   return (double)resident * (double)sysconf(_SC_PAGESIZE);
+#endif
+}
+
+static double hxcpp_mem_peak()
+{
+#if defined(_WIN32)
+   PROCESS_MEMORY_COUNTERS counters;
+   if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) return 0;
+   return (double)counters.PeakWorkingSetSize;
+#else
+   struct rusage usage;
+   if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
+#if defined(__APPLE__)
+   return (double)usage.ru_maxrss;
+#else
+   return (double)usage.ru_maxrss * 1024.0;
+#endif
+#endif
+}
+
+static double hxcpp_mem_virtual()
+{
+#if defined(_WIN32)
+   PROCESS_MEMORY_COUNTERS_EX counters;
+   if (!GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&counters, sizeof(counters))) return 0;
+   return (double)counters.PrivateUsage;
+#elif defined(__APPLE__)
+   mach_task_basic_info_data_t basic;
+   mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+   if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&basic, &count) != KERN_SUCCESS) return 0;
+   return (double)basic.virtual_size;
+#else
+   FILE *file = fopen("/proc/self/statm", "r");
+   if (!file) return 0;
+   long pages = 0;
+   int read = fscanf(file, "%ld", &pages);
+   fclose(file);
+   if (read != 1) return 0;
+   return (double)pages * (double)sysconf(_SC_PAGESIZE);
+#endif
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+static double hxcpp_mem_meminfo(const char *key)
+{
+   FILE *file = fopen("/proc/meminfo", "r");
+   if (!file) return -1;
+   char line[256];
+   size_t length = strlen(key);
+   double result = -1;
+   while (fgets(line, sizeof(line), file))
+   {
+      if (strncmp(line, key, length) == 0 && line[length] == \':\')
+      {
+         long value = 0;
+         if (sscanf(line + length + 1, "%ld", &value) == 1) result = (double)value * 1024.0;
+         break;
+      }
+   }
+   fclose(file);
+   return result;
+}
+#endif
+
+static double hxcpp_mem_system_total()
+{
+#if defined(_WIN32)
+   MEMORYSTATUSEX status;
+   status.dwLength = sizeof(status);
+   if (!GlobalMemoryStatusEx(&status)) return 0;
+   return (double)status.ullTotalPhys;
+#elif defined(__APPLE__)
+   unsigned long long total = 0;
+   size_t size = sizeof(total);
+   if (sysctlbyname("hw.memsize", &total, &size, NULL, 0) != 0) return 0;
+   return (double)total;
+#else
+   double value = hxcpp_mem_meminfo("MemTotal");
+   if (value >= 0) return value;
+   return (double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGESIZE);
+#endif
+}
+
+static double hxcpp_mem_system_available()
+{
+#if defined(_WIN32)
+   MEMORYSTATUSEX status;
+   status.dwLength = sizeof(status);
+   if (!GlobalMemoryStatusEx(&status)) return 0;
+   return (double)status.ullAvailPhys;
+#elif defined(__APPLE__)
+#if defined(HXCPP_MEM_HAS_OS_PROC) && (TARGET_OS_IPHONE || TARGET_OS_TV)
+   if (__builtin_available(iOS 13.0, tvOS 13.0, *))
+      return (double)os_proc_available_memory();
+#endif
+   vm_size_t page = 0;
+   host_page_size(mach_host_self(), &page);
+   vm_statistics64_data_t stats;
+   mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+   if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&stats, &count) != KERN_SUCCESS) return 0;
+   return (double)(stats.free_count + stats.inactive_count + stats.purgeable_count) * (double)page;
+#else
+   double value = hxcpp_mem_meminfo("MemAvailable");
+   if (value >= 0) return value;
+   double free = hxcpp_mem_meminfo("MemFree");
+   double cached = hxcpp_mem_meminfo("Cached");
+   return (free > 0 ? free : 0) + (cached > 0 ? cached : 0);
+#endif
+}
+')
+#end
+/**
+   Process and device memory in bytes, read from the operating system.
+   Values are 0 when the platform can not report them.
+**/
+class Memory
+{
+   /**
+      Physical memory used by this process. On Apple platforms this is the footprint the system uses to kill apps.
+   **/
+   public static var resident(get, never):Float;
+
+   /**
+      Highest resident memory reached so far.
+   **/
+   public static var peak(get, never):Float;
+
+   /**
+      Virtual or committed memory of this process.
+   **/
+   public static var virtual(get, never):Float;
+
+   public static var systemTotal(get, never):Float;
+
+   /**
+      Memory the system can still give. On iOS 13 and newer this is how much this app may still use before it is killed.
+   **/
+   public static var systemAvailable(get, never):Float;
+
+   /**
+      Fraction of free system memory where pressure becomes moderate.
+   **/
+   public static var moderateRatio:Float = 0.15;
+
+   /**
+      Fraction of free system memory where pressure becomes critical.
+   **/
+   public static var criticalRatio:Float = 0.07;
+
+   public static var pressure(get, never):MemoryPressure;
+
+   static var lastPressure:MemoryPressure = Normal;
+   static var listeners:Array<MemoryPressure->Void> = [];
+
+   /**
+      Calls `listener` when `poll` sees the pressure level change.
+   **/
+   public static function onPressure(listener:MemoryPressure->Void):Void
+   {
+      if (listeners.indexOf(listener) < 0) listeners.push(listener);
+   }
+
+   public static function offPressure(listener:MemoryPressure->Void):Void
+   {
+      listeners.remove(listener);
+   }
+
+   /**
+      Checks the pressure level and tells listeners when it changed. Call it every second or so.
+   **/
+   public static function poll():MemoryPressure
+   {
+      final current = pressure;
+      if (current != lastPressure)
+      {
+         lastPressure = current;
+         for (listener in listeners.copy()) listener(current);
+      }
+      return current;
+   }
+
+   /**
+      True when `bytes` more could be used while keeping pressure below critical.
+   **/
+   public static function canAfford(bytes:Float):Bool
+   {
+      final total = systemTotal;
+      final available = systemAvailable;
+      if (total <= 0 || available <= 0) return true;
+      return available - bytes > total * criticalRatio;
+   }
+
+   public static function format(bytes:Float):String
+   {
+      final units = ["B", "KB", "MB", "GB", "TB"];
+      var value = bytes;
+      var unit = 0;
+      while (Math.abs(value) >= 1024 && unit < units.length - 1)
+      {
+         value /= 1024;
+         unit++;
+      }
+      return unit == 0 ? '${Std.int(value)} B' : '${Math.round(value * 10) / 10} ${units[unit]}';
+   }
+
+   public static function report():String
+   {
+      final names = ["normal", "moderate", "critical"];
+      return 'Memory: resident ${format(resident)}, peak ${format(peak)}, virtual ${format(virtual)}, '
+         + 'system ${format(systemAvailable)} free of ${format(systemTotal)}, pressure ${names[pressure]}';
+   }
+
+   static function get_resident():Float
+   {
+      #if cpp
+      return untyped __cpp__('hxcpp_mem_resident()');
+      #else
+      return 0;
+      #end
+   }
+
+   static function get_peak():Float
+   {
+      #if cpp
+      final value:Float = untyped __cpp__('hxcpp_mem_peak()');
+      final now = get_resident();
+      return value > now ? value : now;
+      #else
+      return 0;
+      #end
+   }
+
+   static function get_virtual():Float
+   {
+      #if cpp
+      return untyped __cpp__('hxcpp_mem_virtual()');
+      #else
+      return 0;
+      #end
+   }
+
+   static function get_systemTotal():Float
+   {
+      #if cpp
+      return untyped __cpp__('hxcpp_mem_system_total()');
+      #else
+      return 0;
+      #end
+   }
+
+   static function get_systemAvailable():Float
+   {
+      #if cpp
+      return untyped __cpp__('hxcpp_mem_system_available()');
+      #else
+      return 0;
+      #end
+   }
+
+   static function get_pressure():MemoryPressure
+   {
+      final total = systemTotal;
+      final available = systemAvailable;
+      if (total <= 0 || available <= 0) return Normal;
+      final ratio = available / total;
+      if (ratio <= criticalRatio) return Critical;
+      if (ratio <= moderateRatio) return Moderate;
+      return Normal;
+   }
+}
