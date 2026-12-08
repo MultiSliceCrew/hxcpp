@@ -740,6 +740,13 @@ class BuildTool
             if (manifest!=null)
                extraDeps.push(manifest);
 
+            if (CompileCache.hasCache)
+            {
+               for(obj in objs)
+                  CompileCache.markUsed(obj);
+               CompileCache.saveUsage();
+            }
+
             if (CompileCache.hasCache && (CompileCache.reused + CompileCache.compiled) > 0)
                Log.info('${Log.YELLOW}${CompileCache.summary()}${Log.NORMAL}');
 

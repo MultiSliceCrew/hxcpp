@@ -10,6 +10,102 @@ class CompileCache
    public static var repaired = 0;
 
    static var statsMutex = new sys.thread.Mutex();
+   static var usedObjects = new Map<String,Bool>();
+   static var usageLoaded:Map<String,Float> = null;
+
+   public static function markUsed(inPath:String)
+   {
+      if (!hasCache || inPath==null)
+         return;
+      var rel = relativeToCache(inPath);
+      if (rel==null)
+         return;
+      statsMutex.acquire();
+      usedObjects.set(rel, true);
+      statsMutex.release();
+   }
+
+   static function relativeToCache(inPath:String):String
+   {
+      var root = haxe.io.Path.normalize(compileCache);
+      var path = haxe.io.Path.normalize(inPath);
+      if (!StringTools.startsWith(path, root + "/"))
+         return null;
+      return path.substr(root.length + 1);
+   }
+
+   static function usagePath()
+   {
+      return compileCache + "/usage.txt";
+   }
+
+   static function loadUsage():Map<String,Float>
+   {
+      if (usageLoaded!=null)
+         return usageLoaded;
+      var result = new Map<String,Float>();
+      try
+      {
+         var path = usagePath();
+         if (FileSystem.exists(path))
+         {
+            for(line in sys.io.File.getContent(path).split("\n"))
+            {
+               var tab = line.lastIndexOf("\t");
+               if (tab<=0)
+                  continue;
+               var time = Std.parseFloat(line.substr(tab+1));
+               if (!Math.isNaN(time))
+                  result.set(line.substr(0,tab), time);
+            }
+         }
+      }
+      catch(e:Dynamic) { }
+      usageLoaded = result;
+      return result;
+   }
+
+   public static function lastUsed(inPath:String):Float
+   {
+      var rel = relativeToCache(inPath);
+      if (rel==null)
+         return 0;
+      var time = loadUsage().get(rel);
+      return time==null ? 0 : time * 1000.0;
+   }
+
+   public static function saveUsage()
+   {
+      if (!hasCache)
+         return;
+      statsMutex.acquire();
+      var used = [for(key in usedObjects.keys()) key];
+      statsMutex.release();
+      if (used.length==0)
+         return;
+      try
+      {
+         var usage = loadUsage();
+         var now = Math.round(Date.now().getTime() / 1000);
+         for(key in used)
+            usage.set(key, now);
+         var lines = new Array<String>();
+         for(key in usage.keys())
+            if (FileSystem.exists(compileCache + "/" + key))
+               lines.push(key + "\t" + usage.get(key));
+         lines.sort(function(a,b) return a<b ? -1 : (a>b ? 1 : 0));
+         var temp = usagePath() + ".tmp";
+         sys.io.File.saveContent(temp, lines.join("\n"));
+         if (FileSystem.exists(usagePath()))
+            FileSystem.deleteFile(usagePath());
+         FileSystem.rename(temp, usagePath());
+         usedObjects = new Map<String,Bool>();
+      }
+      catch(e:Dynamic)
+      {
+         Log.warn('Could not write the compile cache usage: $e');
+      }
+   }
 
    public static function countReused()
    {
@@ -358,6 +454,7 @@ class CompileCache
                     var atime = info.atime;
                     var time = atime==null ? info.mtime.getTime() :
                                 Math.max(info.atime.getTime(),info.mtime.getTime() );
+                    time = Math.max(time, lastUsed(filename));
                     if (time>=tooOld)
                        doDelete = false;
                  }
@@ -367,6 +464,7 @@ class CompileCache
                     var atime = info.atime;
                     var time = atime==null ? info.mtime.getTime() :
                                 Math.max(info.atime.getTime(),info.mtime.getTime() );
+                    time = Math.max(time, lastUsed(filename));
                     fileInfo.push( {filename:filename, time:time, size:info.size } );
                     sizeKB += info.size/1024;
                     doDelete = false;

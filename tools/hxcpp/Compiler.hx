@@ -413,6 +413,7 @@ class Compiler
                   sys.io.File.copy(cacheName, obj_name);
                found = true;
                CompileCache.countReused();
+               CompileCache.markUsed(cacheName);
             }
          }
       }
@@ -553,7 +554,10 @@ class Compiler
          }
 
          if (cacheName!=null)
+         {
             CompileCache.countCompiled();
+            CompileCache.markUsed(cacheName);
+         }
 
          if (cacheName!=null && !useCacheInPlace)
          {
