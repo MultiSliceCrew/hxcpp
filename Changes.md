@@ -13,6 +13,7 @@ BrenninhoTools fork
 * Sockets: host names resolve with getaddrinfo first, which is thread safe and follows the system resolver, with gethostbyname as a fallback
 * CPU: hxcpp.Cpu with core counts, max and current core frequencies, fast core detection on big.LITTLE chips, pinning the current thread to cores, thread names, thread and process CPU time, the current core and thread priority, and hxcpp.CpuLoad for the share of time a thread spends on the CPU
 * Android: HXCPP_ANDROID_SHARED_STL links against libc++_shared.so instead of the static C++ runtime, for apps that already ship it with a native library such as libVLC
+* Clock: hxcpp.Clock with a steady nanosecond clock, precise sleeps that learn the sleep overshoot and spin the rest, Windows timer resolution, hxcpp.FramePacer for steady frame times and hxcpp.Stopwatch with laps
 
 
 4.3.xx
