@@ -24,6 +24,11 @@ typedef int SOCKET;
 #include <CoreFoundation/CoreFoundation.h>
 #endif
 
+#if defined(HX_NX)
+#include <switch.h>
+#include <stdlib.h>
+#endif
+
 typedef size_t socket_int;
 
 #define SOCKET_ERROR (-1)
@@ -653,6 +658,45 @@ static Dynamic _hx_ssl_cert_load_system(){
 	CFRelease( searchList );
 	CFRelease(keychain);
 	if( chain != NULL )
+		return chain;
+#elif defined(HX_NX)
+	sslcert *chain = NULL;
+	if (R_SUCCEEDED(sslInitialize(3)))
+	{
+		u32 id = SslCaCertificateId_All;
+		u32 buf_size = 0;
+
+		if (R_SUCCEEDED(sslGetCertificateBufSize(&id, 1, &buf_size)))
+		{
+			void *buf = malloc(buf_size);
+
+			if (buf)
+			{
+				u32 count = 0;
+				if (R_SUCCEEDED(sslGetCertificates(buf, buf_size, &id, 1, &count)))
+				{
+					SslBuiltInCertificateInfo *infos = (SslBuiltInCertificateInfo *)buf;
+
+					for (u32 i = 0; i < count; i++)
+					{
+						if (infos[i].status == SslTrustedCertStatus_EnabledTrusted)
+						{
+							if (chain == NULL)
+							{
+								chain = new sslcert();
+								chain->create(NULL);
+							}
+							mbedtls_x509_crt_parse_der(chain->c, (unsigned char *)infos[i].cert_data, (size_t)infos[i].cert_size);
+						}
+					}
+				}
+				free(buf);
+			}
+		}
+		sslExit();
+	}
+
+	if (chain != NULL)
 		return chain;
 #elif !defined(IPHONE) && !defined(APPLETV) && !defined(HX_WINDOWS)
 	static const char *files[] = {

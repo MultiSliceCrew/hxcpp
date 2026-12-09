@@ -2210,6 +2210,17 @@ class BuildTool
          defines.set("BINDIR","watchsimulator");
       }
 
+      else if (defines.exists("nx"))
+      {
+         defines.set("toolchain", "linux");
+         defines.set("xcompile", "1");
+         defines.set("linux","linux");
+         defines.set("HXCPP_LINUX_ARM64", "1");
+         defines.set("HXCPP_NO_M32", "1");
+         defines.set("BINDIR","Switch");
+         Log.println("Using toolchain for Nintendo Switch");
+      }
+
       else if (defines.exists("android"))
       {
          defines.set("toolchain","android");
@@ -2264,12 +2275,6 @@ class BuildTool
          defines.set("toolchain","gph");
          defines.set("gph","gph");
          defines.set("BINDIR","GPH");
-      }
-      else if (defines.exists("switch") || defines.exists("nx"))
-      {
-         defines.set("toolchain","switch");
-         defines.set("switch","switch");
-         defines.set("BINDIR","Switch");
       }
       else if (defines.exists ("gcw0"))
       {

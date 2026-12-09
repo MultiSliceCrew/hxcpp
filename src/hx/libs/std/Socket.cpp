@@ -40,6 +40,14 @@ typedef int SocketLen;
 #  include <netinet/tcp.h>
 #   include <arpa/inet.h>
 #   include <unistd.h>
+#ifdef HX_NX
+#   include <sys/select.h>
+#   include <sys/time.h>
+#   include <sys/types.h>
+#   ifndef INADDR_NONE
+#      define INADDR_NONE ((in_addr_t)0xffffffff)
+#   endif
+#endif
 #   include <netdb.h>
 #   include <fcntl.h>
 #   include <errno.h>
@@ -52,7 +60,7 @@ typedef int SocketLen;
 typedef socklen_t SocketLen;
 #endif
 
-#if (defined(NEKO_WINDOWS) || defined(NEKO_MAC)) && !defined(MSG_NOSIGNAL)
+#if (defined(NEKO_WINDOWS) || defined(NEKO_MAC) || defined(HX_NX)) && !defined(MSG_NOSIGNAL)
 #   define MSG_NOSIGNAL 0
 #endif
 
@@ -411,7 +419,7 @@ int _hx_std_host_resolve( String host )
       struct hostent *h = 0;
       hx::strbuf hostBuf;
 
-#   if defined(NEKO_WINDOWS) || defined(NEKO_MAC) || defined(BLACKBERRY) || defined(__EMSCRIPTEN__)
+#   if defined(NEKO_WINDOWS) || defined(NEKO_MAC) || defined(BLACKBERRY) || defined(__EMSCRIPTEN__) || defined(HX_NX)
       h = gethostbyname(host.utf8_str(&hostBuf));
 #   else
       struct hostent hbase;
@@ -436,6 +444,9 @@ inet_pton_func dynamic_inet_pton = 0;
 
 Array<unsigned char> _hx_std_host_resolve_ipv6( String host, bool )
 {
+#if defined(HX_NX)
+   return Array_obj<unsigned char>::__new();
+#else
    in6_addr ipv6;
 
    hx::strbuf hostBuf;
@@ -499,6 +510,7 @@ Array<unsigned char> _hx_std_host_resolve_ipv6( String host, bool )
       return null();
 
    return Array_obj<unsigned char>::fromData( (unsigned char *)&ipv6, 16 );
+#endif
 }
 
 
@@ -549,7 +561,7 @@ String _hx_std_host_reverse( int host )
    struct hostent *h = 0;
    unsigned int ip = host;
    hx::EnterGCFreeZone();
-   #if defined(NEKO_WINDOWS) || defined(NEKO_MAC) || defined(ANDROID) || defined(BLACKBERRY) || defined(__EMSCRIPTEN__)
+   #if defined(NEKO_WINDOWS) || defined(NEKO_MAC) || defined(ANDROID) || defined(BLACKBERRY) || defined(__EMSCRIPTEN__) || defined(HX_NX)
    h = gethostbyaddr((char *)&ip,4,AF_INET);
    #else
    struct hostent htmp;
@@ -565,6 +577,9 @@ String _hx_std_host_reverse( int host )
 
 String _hx_std_host_reverse_ipv6( Array<unsigned char> host )
 {
+#if defined(HX_NX)
+   return String();
+#else
    if (!host.mPtr || host->length!=16)
       return String();
 
@@ -582,6 +597,7 @@ String _hx_std_host_reverse_ipv6( Array<unsigned char> host )
    if( !h )
       return String();
    return String( h->h_name );
+#endif
 }
 
 
@@ -591,6 +607,9 @@ String _hx_std_host_reverse_ipv6( Array<unsigned char> host )
 **/
 String _hx_std_host_local()
 {
+#if defined(HX_NX)
+   return String();
+#else
    char buf[256];
    hx::EnterGCFreeZone();
    if( gethostname(buf,256) == SOCKET_ERROR )
@@ -600,6 +619,7 @@ String _hx_std_host_local()
    }
    hx::ExitGCFreeZone();
    return String(buf);
+#endif
 }
 
 /**
@@ -633,6 +653,9 @@ void _hx_std_socket_connect( Dynamic o, int host, int port )
 **/
 void _hx_std_socket_connect_ipv6( Dynamic o, Array<unsigned char> host, int port )
 {
+#if defined(HX_NX)
+   return;
+#else
    struct sockaddr_in6 addr;
    memset(&addr,0,sizeof(addr));
    addr.sin6_family = AF_INET6;
@@ -650,6 +673,7 @@ void _hx_std_socket_connect_ipv6( Dynamic o, Array<unsigned char> host, int port
       block_error();
    }
    hx::ExitGCFreeZone();
+#endif
 }
 
 /**
@@ -853,6 +877,9 @@ void _hx_std_socket_bind( Dynamic o, int host, int port )
 **/
 void _hx_std_socket_bind_ipv6( Dynamic o, Array<unsigned char> host, int port )
 {
+#if defined(HX_NX)
+   return;
+#else
    SOCKET sock = val_sock(o);
 
    int opt = 1;
@@ -873,6 +900,7 @@ void _hx_std_socket_bind_ipv6( Dynamic o, Array<unsigned char> host, int port )
       hx::Throw(HX_CSTRING("Bind failed"));
    }
    hx::ExitGCFreeZone();
+#endif
 }
 
 

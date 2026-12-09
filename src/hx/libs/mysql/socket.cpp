@@ -44,7 +44,13 @@
 #	define SOCKET_ERROR (-1)
 #endif
 
-#if (defined(NEKO_WINDOWS) || defined(NEKO_MAC)) && !defined(MSG_NOSIGNAL)
+#ifdef HX_NX
+#	ifndef INADDR_NONE
+#		define INADDR_NONE ((in_addr_t)0xffffffff)
+#	endif
+#endif
+
+#if (defined(NEKO_WINDOWS) || defined(NEKO_MAC) || defined(HX_NX)) && !defined(MSG_NOSIGNAL)
 #	define MSG_NOSIGNAL 0
 #endif
 
@@ -130,7 +136,7 @@ PHOST phost_resolve( const char *host ) {
 	PHOST ip = inet_addr(host);
 	if( ip == INADDR_NONE ) {
 		struct hostent *h;
-#	if defined(NEKO_WINDOWS) || defined(NEKO_MAC) || defined(BLACKBERRY)
+#	if defined(NEKO_WINDOWS) || defined(NEKO_MAC) || defined(BLACKBERRY) || defined(HX_NX)
 		h = gethostbyname(host);
 #	else
 		struct hostent hbase;

@@ -61,7 +61,9 @@
 
 #endif
 
+#if !defined(HX_HX) && !defined(__NX__)
 #include <dlfcn.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <memory.h>

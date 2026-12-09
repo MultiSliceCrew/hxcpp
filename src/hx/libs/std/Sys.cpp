@@ -23,14 +23,18 @@
    #ifndef EPPC
       #include <unistd.h>
       #include <dirent.h>
-      #include <termios.h>
+      #if defined(HX_NX)
+         #include <machine/termios.h>
+      #else
+         #include <termios.h>
+      #endif
       #include <sys/time.h>
       #include <sys/times.h>
    #endif
    #include <limits.h>
    #ifndef ANDROID
       #include <locale.h>
-      #if !defined(BLACKBERRY) && !defined(EPPC) && !defined(GCW0) && !defined(__GLIBC__)
+      #if !defined(BLACKBERRY) && !defined(EPPC) && !defined(GCW0) && !defined(__GLIBC__) && !defined(HX_NX)
          #include <xlocale.h>
       #endif
    #endif
@@ -54,6 +58,11 @@
 
 #ifdef HX_ANDROID
  #include <sys/wait.h>
+#endif
+
+#ifdef HX_NX
+   #include <sys/wait.h>
+   #include <switch/arm/counter.h>
 #endif
 
 #ifndef CLK_TCK
@@ -280,6 +289,8 @@ String _hx_std_sys_string()
    return HX_CSTRING("Emscripten");
 #elif defined(EPPC)
    return HX_CSTRING("EPPC");
+#elif defined(HX_NX)
+   return HX_CSTRING("HorizonOS");
 #else
 #error Unknow system string
 #endif
@@ -306,7 +317,7 @@ bool _hx_std_sys_is64()
 **/
 int _hx_std_sys_command( String cmd )
 {
-   #if defined(HX_WINRT) || defined(__EMSCRIPTEN__) || defined(EPPC) || defined(IPHONE) || defined(APPLETV) || defined(HX_APPLEWATCH)
+   #if defined(HX_WINRT) || defined(__EMSCRIPTEN__) || defined(EPPC) || defined(IPHONE) || defined(APPLETV) || defined(HX_APPLEWATCH) || defined(HX_NX)
    return -1;
    #else
    if( !cmd.raw_ptr() || !cmd.length )
@@ -651,6 +662,8 @@ double _hx_std_sys_cpu_time()
 {
 #if defined(HX_WINRT) && !defined(_XBOX_ONE)
     return ((double)GetTickCount64()/1000.0);
+#elif defined(HX_NX)
+   return ((double)armTicksToNs(armGetSystemTick()) / 1.0e9);
 #elif defined(NEKO_WINDOWS)
    FILETIME unused;
    FILETIME stime;
@@ -757,7 +770,7 @@ Array<String> _hx_std_sys_read_dir( String p )
 **/
 String _hx_std_file_full_path( String path )
 {
-#if defined(HX_WINRT)
+#if defined(HX_WINRT) || defined(HX_NX)
    return path;
 #elif defined(NEKO_WINDOWS)
    wchar_t buf[MAX_PATH+1];
@@ -797,7 +810,7 @@ String _hx_std_sys_exe_path()
    if( _NSGetExecutablePath(path, &path_len) )
       return null();
    return String::create(path);
-#elif defined(EPPC)
+#elif defined(EPPC) || defined(HX_NX)
    return HX_CSTRING("");
 #else
    {
@@ -875,7 +888,7 @@ Array<String> _hx_std_sys_env()
 **/
 int _hx_std_sys_getch( bool b )
 {
-#if defined(HX_WINRT) || defined(__EMSCRIPTEN__) || defined(EPPC)
+#if defined(HX_WINRT) || defined(__EMSCRIPTEN__) || defined(EPPC) || defined(HX_NX)
    return 0;
 #elif defined(NEKO_WINDOWS)
    hx::EnterGCFreeZone();
@@ -910,7 +923,7 @@ int _hx_std_sys_get_pid()
 {
 #   ifdef NEKO_WINDOWS
    return (int)(GetCurrentProcessId());
-#elif defined(EPPC)
+#elif defined(EPPC) || defined(HX_NX)
    return (1);
 #   else
    return (getpid());

@@ -24,12 +24,22 @@
       <set name="HXCPP_AR" value="arm-linux-gnueabihf-ar" />
       <set name="HXCPP_RANLIB" value="arm-linux-gnueabihf-ranlib" />
    </section>
+   <section if="nx">
+      <path name="${DEVKITPRO}/devkitA64/bin/" />
+      <path name="${DEVKITPRO}/tools/bin/" />
+      <set name="CXX" value="aarch64-none-elf-g++" />
+      <set name="HXCPP_STRIP" value="aarch64-none-elf-strip" />
+      <set name="HXCPP_AR" value="aarch64-none-elf-ar" />
+      <set name="HXCPP_RANLIB" value="aarch64-none-elf-ranlib" />
+   </section>
 </section>
 
 <include name="toolchain/gcc-toolchain.xml"/>
 <set name="noM32" value="1" if="HXCPP_NO_M32" />
 <set name="noM32" value="1" if="HXCPP_M64" />
 <set name="noM32" value="1" if="rpi" />
+<set name="noM32" value="1" if="nx" />
+<set name="noM64" value="1" if="nx" />
 <set name="noM32" value="1" if="HXCPP_ARM64 || HXCPP_ARMV7" />
 <set name="noM64" value="1" if="HXCPP_ARM64 || HXCPP_ARMV7" />
 
@@ -46,8 +56,25 @@
   <flag value="-march=native" if="HXCPP_NATIVE_ARCH" unless="xcompile || rpi"/>
   <flag value="-ffunction-sections" if="HXCPP_GC_SECTIONS" unless="debug"/>
   <flag value="-fdata-sections" if="HXCPP_GC_SECTIONS" unless="debug"/>
-  <flag value="-fpic"/>
-  <flag value="-fPIC"/>
+  <section if="nx">
+    <flag value="-march=armv8-a+crc+crypto" />
+    <flag value="-mtp=soft" />
+    <flag value="-mtune=cortex-a57" />
+    <flag value="-fPIE" />
+    <flag value="-D__SWITCH__" />
+    <flag value="-D__NX__" />
+    <flag value="-D__TM_GMTOFF=tm_gmtoff" />
+    <flag value="-D__POSIX_VISIBLE" />
+    <flag value="-D__BSD_VISIBLE" />
+    <flag value="-DHX_NX" />
+    <flag value="-ffunction-sections" />
+    <flag value="-fexceptions" />
+    <flag value="-fpermissive" />
+    <flag value="-I${DEVKITPRO}/libnx/include" />
+    <flag value="-I${DEVKITPRO}/portlibs/switch/include" />
+  </section>
+  <flag value="-fpic" unless="nx"/>
+  <flag value="-fPIC" unless="nx"/>
   <flag value="-Wno-overflow" />
   <cppflag value="-Wno-invalid-offsetof" />
   <flag value="-DHX_LINUX"/>
@@ -81,7 +108,12 @@
   <flag value="-Wl,--gc-sections" if="HXCPP_GC_SECTIONS" unless="debug" />
   <flag value="-flto" if="HXCPP_OPTIMIZE_LINK" unless="debug" />
   <flag value="-debug" if="HXCPP_DEBUG_LINK" />
-  <lib name="-ldl"/>
+  <lib name="-ldl" unless="nx"/>
+  <section if="nx">
+    <flag value="-specs=${DEVKITPRO}/libnx/switch.specs" />
+    <lib name="-L${DEVKITPRO}/libnx/lib" />
+    <lib name="-lnx" />
+  </section>
   <ext value=".dso"/>
   <outflag value="-o "/>
   <flag value="-fuse-ld=${HXCPP_LINKER}" if="HXCPP_LINKER"/>
@@ -93,12 +125,17 @@
   <exe name="${CXX}" if="CXX" />
   <fromfile value="" if="GCC_OLD" />
   <flag value="-debug" if="HXCPP_DEBUG_LINK" />
-  <flag value="-rdynamic"/>
+  <flag value="-rdynamic" unless="nx"/>
   <flag value="-Wl,--gc-sections" if="HXCPP_GC_SECTIONS" unless="debug" />
   <flag value="-flto" if="HXCPP_OPTIMIZE_LINK" unless="debug" />
   <flag value="-m32" unless="noM32"/>
   <flag value="-m64" if="HXCPP_M64" unless="noM64" />
-  <lib name="-ldl"/>
+  <lib name="-ldl" unless="nx"/>
+  <section if="nx">
+    <flag value="-specs=${DEVKITPRO}/libnx/switch.specs" />
+    <lib name="-L${DEVKITPRO}/libnx/lib" />
+    <lib name="-lnx" />
+  </section>
   <ext value=""/>
   <outflag value="-o "/>
   <flag value="-fuse-ld=${HXCPP_LINKER}" if="HXCPP_LINKER"/>
