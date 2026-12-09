@@ -2265,6 +2265,12 @@ class BuildTool
          defines.set("gph","gph");
          defines.set("BINDIR","GPH");
       }
+      else if (defines.exists("switch") || defines.exists("nx"))
+      {
+         defines.set("toolchain","switch");
+         defines.set("switch","switch");
+         defines.set("BINDIR","Switch");
+      }
       else if (defines.exists ("gcw0"))
       {
          defines.set ("toolchain", "gcw0");

@@ -1,0 +1,65 @@
+<xml>
+
+<set name="DEVKITPRO" value="${env:DEVKITPRO}" unless="DEVKITPRO" if="env:DEVKITPRO" />
+<set name="DEVKITPRO" value="/opt/devkitpro" unless="DEVKITPRO" />
+<echo value="Using devkitPro in ${DEVKITPRO}" if="HXCPP_VERBOSE" />
+
+<set name="SWITCH_PORTLIBS" value="${DEVKITPRO}/portlibs/switch" />
+<set name="SWITCH_LIBNX" value="${DEVKITPRO}/libnx" />
+<set name="EXEPREFIX" value="aarch64-none-elf" />
+<set name="HXCPP_AR" value="aarch64-none-elf-gcc-ar" />
+<set name="HXCPP_RANLIB" value="aarch64-none-elf-gcc-ranlib" />
+<set name="HXCPP_ARM64" value="1" />
+<set name="HXCPP_M64" value="1" />
+<set name="LIBEXT" value=".a" />
+
+<path name="${DEVKITPRO}/devkitA64/bin" />
+<path name="${DEVKITPRO}/tools/bin" />
+
+<include name="gcc-toolchain.xml"/>
+
+<compiler id="switch" exe="aarch64-none-elf-g++" if="switch">
+  <flag value="-c"/>
+  <flag value="-g" if="debug"/>
+  <flag value="-O2" unless="debug"/>
+  <flag value="-march=armv8-a+crc+crypto"/>
+  <flag value="-mtune=cortex-a57"/>
+  <flag value="-mtp=soft"/>
+  <flag value="-fPIE"/>
+  <flag value="-ffunction-sections"/>
+  <flag value="-fdata-sections"/>
+  <flag value="-D__SWITCH__"/>
+  <flag value="-DHX_SWITCH"/>
+  <flag value="-DHXCPP_NO_DYNAMIC_LOADING"/>
+  <flag value="-DSTATIC_LINK"/>
+  <flag value="-I${HXCPP}/include"/>
+  <flag value="-I${SWITCH_LIBNX}/include"/>
+  <flag value="-I${SWITCH_PORTLIBS}/include"/>
+  <include name="common-defines.xml" />
+  <cppflag value="-frtti"/>
+  <cppflag value="-fexceptions"/>
+  <cppflag value="-Wno-invalid-offsetof"/>
+  <cppflag value="-std=gnu++17"/>
+  <flag value="-Wno-overflow"/>
+  <outflag value="-o"/>
+  <ext value=".o"/>
+  <objdir value="obj/switch${OBJEXT}"/>
+</compiler>
+
+<linker id="exe" exe="aarch64-none-elf-g++" if="switch">
+  <flag value="-specs=${SWITCH_LIBNX}/switch.specs"/>
+  <flag value="-g" if="debug"/>
+  <flag value="-march=armv8-a+crc+crypto"/>
+  <flag value="-mtune=cortex-a57"/>
+  <flag value="-mtp=soft"/>
+  <flag value="-fPIE"/>
+  <flag value="-Wl,--gc-sections"/>
+  <flag value="-L${SWITCH_PORTLIBS}/lib"/>
+  <flag value="-L${SWITCH_LIBNX}/lib"/>
+  <lib name="-lnx"/>
+  <lib name="-lm"/>
+  <ext value=".elf"/>
+  <outflag value="-o "/>
+</linker>
+
+</xml>
