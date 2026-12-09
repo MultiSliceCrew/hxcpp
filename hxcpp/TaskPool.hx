@@ -1,0 +1,357 @@
+package hxcpp;
+
+#if cpp
+import sys.thread.Deque;
+import sys.thread.Lock;
+import sys.thread.Mutex;
+import sys.thread.Semaphore;
+import sys.thread.Thread;
+
+enum TaskState
+{
+   Pending;
+   Running;
+   Done;
+   Failed;
+   Cancelled;
+}
+
+class TaskFuture<T>
+{
+   public var state(default, null):TaskState = Pending;
+   public var result(default, null):Null<T>;
+   public var error(default, null):Dynamic;
+   public var priority(default, null):Int;
+   public var finished(get, never):Bool;
+
+   @:allow(hxcpp.TaskPool) var job:Void->T;
+   @:allow(hxcpp.TaskPool) var sequence:Int;
+   var pool:TaskPool;
+   var mutex:Mutex = new Mutex();
+   var waiters:Lock = new Lock();
+   var waiting:Int = 0;
+   var callbacks:Array<TaskFuture<T>->Void> = [];
+
+   @:allow(hxcpp.TaskPool)
+   function new(pool:TaskPool, job:Void->T, priority:Int, sequence:Int)
+   {
+      this.pool = pool;
+      this.job = job;
+      this.priority = priority;
+      this.sequence = sequence;
+   }
+
+   function get_finished():Bool
+   {
+      return state == Done || state == Failed || state == Cancelled;
+   }
+
+   public function cancel():Bool
+   {
+      mutex.acquire();
+      if (state != Pending)
+      {
+         mutex.release();
+         return false;
+      }
+      state = Cancelled;
+      job = null;
+      mutex.release();
+      pool.forget(this);
+      finish();
+      return true;
+   }
+
+   public function onComplete(callback:TaskFuture<T>->Void):TaskFuture<T>
+   {
+      mutex.acquire();
+      if (finished)
+      {
+         mutex.release();
+         pool.dispatch(() -> callback(this));
+         return this;
+      }
+      callbacks.push(callback);
+      mutex.release();
+      return this;
+   }
+
+   public function wait(?timeout:Float):Bool
+   {
+      mutex.acquire();
+      if (finished)
+      {
+         mutex.release();
+         return true;
+      }
+      waiting++;
+      mutex.release();
+      var ok = waiters.wait(timeout);
+      if (!ok)
+      {
+         mutex.acquire();
+         if (waiting > 0) waiting--;
+         var done = finished;
+         mutex.release();
+         return done;
+      }
+      return true;
+   }
+
+   public function get(?timeout:Float):Null<T>
+   {
+      wait(timeout);
+      if (state == Failed) throw error;
+      return result;
+   }
+
+   @:allow(hxcpp.TaskPool)
+   function begin():Bool
+   {
+      mutex.acquire();
+      var ok = state == Pending;
+      if (ok) state = Running;
+      mutex.release();
+      return ok;
+   }
+
+   @:allow(hxcpp.TaskPool)
+   function complete(value:Null<T>, failure:Dynamic, failed:Bool)
+   {
+      mutex.acquire();
+      result = value;
+      error = failure;
+      state = failed ? Failed : Done;
+      job = null;
+      mutex.release();
+      finish();
+   }
+
+   function finish()
+   {
+      mutex.acquire();
+      var list = callbacks;
+      callbacks = [];
+      var count = waiting;
+      waiting = 0;
+      mutex.release();
+      for (_ in 0...count) waiters.release();
+      for (callback in list) pool.dispatch(() -> callback(this));
+   }
+}
+
+class TaskPool
+{
+   static var sharedPool:TaskPool;
+   static var mainQueue:Deque<Void->Void> = new Deque();
+
+   public static var shared(get, never):TaskPool;
+
+   static function get_shared():TaskPool
+   {
+      if (sharedPool == null || sharedPool.closed) sharedPool = new TaskPool();
+      return sharedPool;
+   }
+
+   public static function pollMain(maxCallbacks:Int = -1):Int
+   {
+      var count = 0;
+      while (maxCallbacks < 0 || count < maxCallbacks)
+      {
+         var callback = mainQueue.pop(false);
+         if (callback == null) break;
+         callback();
+         count++;
+      }
+      return count;
+   }
+
+   public var name(default, null):String;
+   public var threadCount(default, null):Int;
+   public var callbacksOnMain:Bool = true;
+   public var onError:Null<Dynamic->Void> = null;
+   public var closed(default, null):Bool = false;
+   public var pending(get, never):Int;
+   public var active(default, null):Int = 0;
+   public var completed(default, null):Int = 0;
+
+   var queue:Array<Dynamic> = [];
+   var mutex:Mutex = new Mutex();
+   var signal:Semaphore = new Semaphore(0);
+   var exited:Semaphore = new Semaphore(0);
+   var sequence:Int = 0;
+
+   public function new(?threads:Int, name:String = "TaskPool")
+   {
+      this.name = name;
+      threadCount = threads != null && threads > 0 ? threads : defaultThreads();
+      for (index in 0...threadCount)
+         Thread.create(worker.bind(index));
+   }
+
+   public static function defaultThreads():Int
+   {
+      var cores = Cpu.cores;
+      return cores > 2 ? cores - 1 : 1;
+   }
+
+   function get_pending():Int
+   {
+      mutex.acquire();
+      var count = queue.length;
+      mutex.release();
+      return count;
+   }
+
+   public function run<T>(job:Void->T, priority:Int = 0):TaskFuture<T>
+   {
+      if (closed) throw '$name is shut down';
+      mutex.acquire();
+      var future = new TaskFuture<T>(this, job, priority, sequence++);
+      var index = queue.length;
+      while (index > 0 && (cast queue[index - 1] : TaskFuture<Dynamic>).priority < priority)
+         index--;
+      queue.insert(index, future);
+      mutex.release();
+      signal.release();
+      return future;
+   }
+
+   public function runVoid(job:Void->Void, priority:Int = 0):TaskFuture<Bool>
+   {
+      return run(() ->
+      {
+         job();
+         return true;
+      }, priority);
+   }
+
+   public function runAll<T>(jobs:Array<Void->T>, priority:Int = 0):Array<TaskFuture<T>>
+   {
+      return [for (job in jobs) run(job, priority)];
+   }
+
+   public static function waitAll<T>(futures:Array<TaskFuture<T>>, ?timeout:Float):Bool
+   {
+      var start = Sys.time();
+      for (future in futures)
+      {
+         var left = timeout == null ? null : timeout - (Sys.time() - start);
+         if (left != null && left <= 0) return false;
+         if (!future.wait(left)) return false;
+      }
+      return true;
+   }
+
+   public function parallelFor(start:Int, end:Int, body:Int->Void, chunk:Int = 0):Void
+   {
+      var count = end - start;
+      if (count <= 0) return;
+      if (chunk <= 0) chunk = Std.int(Math.max(1, Math.ceil(count / (threadCount * 4))));
+      var futures:Array<TaskFuture<Bool>> = [];
+      var from = start;
+      while (from < end)
+      {
+         var a = from;
+         var b = Std.int(Math.min(end, from + chunk));
+         futures.push(runVoid(() -> for (i in a...b) body(i)));
+         from = b;
+      }
+      for (future in futures)
+      {
+         future.wait();
+         if (future.state == Failed) throw future.error;
+      }
+   }
+
+   public function map<A, B>(items:Array<A>, transform:A->B):Array<B>
+   {
+      var output:Array<B> = [];
+      output.resize(items.length);
+      parallelFor(0, items.length, i -> output[i] = transform(items[i]));
+      return output;
+   }
+
+   public function cancelPending():Int
+   {
+      mutex.acquire();
+      var list = queue;
+      queue = [];
+      mutex.release();
+      var count = 0;
+      for (item in list)
+         if ((cast item : TaskFuture<Dynamic>).cancel()) count++;
+      return count;
+   }
+
+   public function shutdown(waitForWorkers:Bool = true, cancelQueued:Bool = false):Void
+   {
+      if (closed) return;
+      if (cancelQueued) cancelPending();
+      closed = true;
+      for (_ in 0...threadCount) signal.release();
+      if (waitForWorkers)
+         for (_ in 0...threadCount) exited.acquire();
+   }
+
+   @:allow(hxcpp.TaskFuture)
+   function forget(future:TaskFuture<Dynamic>)
+   {
+      mutex.acquire();
+      queue.remove(future);
+      mutex.release();
+   }
+
+   @:allow(hxcpp.TaskFuture)
+   function dispatch(callback:Void->Void)
+   {
+      if (callbacksOnMain) mainQueue.add(callback);
+      else
+      {
+         try callback() catch (e:Dynamic) report(e);
+      }
+   }
+
+   function report(e:Dynamic)
+   {
+      if (onError != null) onError(e);
+   }
+
+   function worker(index:Int)
+   {
+      try Cpu.setThreadName('$name ${index + 1}') catch (_:Dynamic) {}
+      while (true)
+      {
+         signal.acquire();
+         mutex.acquire();
+         var next:TaskFuture<Dynamic> = queue.length > 0 ? cast queue.shift() : null;
+         if (next != null) active++;
+         mutex.release();
+         if (next == null)
+         {
+            if (closed) break;
+            continue;
+         }
+         if (next.begin())
+         {
+            var job = next.job;
+            try
+            {
+               var value = job();
+               next.complete(value, null, false);
+            }
+            catch (e:Dynamic)
+            {
+               report(e);
+               next.complete(null, e, true);
+            }
+         }
+         mutex.acquire();
+         active--;
+         completed++;
+         mutex.release();
+      }
+      exited.release();
+   }
+}
+#end
