@@ -5874,6 +5874,10 @@ public:
       mOldReferrers = 0;
       #endif
 
+      #ifdef HXCPP_SCRIPTABLE
+      byteMarkId = hx::gByteMarkID;
+      #endif
+
       AttachThread(inTopOfStack);
    }
 

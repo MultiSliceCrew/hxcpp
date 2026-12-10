@@ -157,10 +157,16 @@ public:
    #ifdef CPPIA_JIT
    static void SLJIT_FUNC setFloat(Array_obj<unsigned char> *inBuffer, int inAddr, double *inValue)
    {
-      if (sizeof(ARG2)==sizeof(float))
-         __hxcpp_memory_set_float(inBuffer,inAddr,*inValue);
-      else
-         __hxcpp_memory_set_double(inBuffer,inAddr,*inValue);
+      TRY_NATIVE
+      FUNC(inBuffer,inAddr,(ARG2)*inValue);
+      CATCH_NATIVE
+   }
+
+   static void SLJIT_FUNC setInt(Array_obj<unsigned char> *inBuffer, int inAddr, int inValue)
+   {
+      TRY_NATIVE
+      FUNC(inBuffer,inAddr,(ARG2)inValue);
+      CATCH_NATIVE
    }
 
    void genCode(CppiaCompiler *compiler, const JitVal &inDest,ExprType destType) HXCPP_OVERRIDE
@@ -171,10 +177,20 @@ public:
       JitTemp addr(compiler,jtInt);
       args[1]->genCode(compiler, addr, etInt);
 
-      JitTemp val(compiler,jtFloat);
-      args[2]->genCode(compiler, val, etFloat);
-
-      compiler->callNative( (void *)setFloat, obj, addr, val );
+      bool isInt = (ARG2)0.5 == (ARG2)0;
+      if (isInt)
+      {
+         JitTemp val(compiler,jtInt);
+         args[2]->genCode(compiler, val, etInt);
+         compiler->callNative( (void *)setInt, obj, addr, val );
+      }
+      else
+      {
+         JitTemp val(compiler,jtFloat);
+         args[2]->genCode(compiler, val, etFloat);
+         compiler->callNative( (void *)setFloat, obj, addr, val );
+      }
+      compiler->checkException();
    }
   #endif
 
@@ -306,18 +322,43 @@ public:
    }
 };
 
+// Scripts are untrusted, so the buffer forms are bounds checked before they touch memory.
+inline void cppiaMemCheck(Array<unsigned char> &inBuffer, int addr, int size)
+{
+   if (!inBuffer.mPtr || addr < 0 || addr > inBuffer->length - size)
+      hx::Throw(HX_CSTRING("Memory access out of bounds"));
+}
+
+#define CPPIA_CHECKED_GET(NAME,RET,SIZE)    inline RET cppia_checked##NAME(Array<unsigned char> inBuffer, int addr)    { cppiaMemCheck(inBuffer,addr,SIZE); return NAME(inBuffer,addr); }
+#define CPPIA_CHECKED_SET(NAME,VAL,SIZE)    inline void cppia_checked##NAME(Array<unsigned char> inBuffer, int addr, VAL v)    { cppiaMemCheck(inBuffer,addr,SIZE); NAME(inBuffer,addr,v); }
+
+CPPIA_CHECKED_GET(__hxcpp_memory_get_byte,int,1)
+CPPIA_CHECKED_GET(__hxcpp_memory_get_i16,int,2)
+CPPIA_CHECKED_GET(__hxcpp_memory_get_ui16,int,2)
+CPPIA_CHECKED_GET(__hxcpp_memory_get_i32,int,4)
+CPPIA_CHECKED_GET(__hxcpp_memory_get_ui32,int,4)
+CPPIA_CHECKED_GET(__hxcpp_memory_get_float,float,4)
+CPPIA_CHECKED_GET(__hxcpp_memory_get_double,double,8)
+CPPIA_CHECKED_SET(__hxcpp_memory_set_byte,int,1)
+CPPIA_CHECKED_SET(__hxcpp_memory_set_i16,int,2)
+CPPIA_CHECKED_SET(__hxcpp_memory_set_ui16,int,2)
+CPPIA_CHECKED_SET(__hxcpp_memory_set_i32,int,4)
+CPPIA_CHECKED_SET(__hxcpp_memory_set_ui32,int,4)
+CPPIA_CHECKED_SET(__hxcpp_memory_set_float,float,4)
+CPPIA_CHECKED_SET(__hxcpp_memory_set_double,double,8)
+
 #define MEMORY_INT(GETTER,SETTER) \
    if (function==HX_CSTRING( #GETTER ) ) \
    { \
       if (ioExpressions.size()==1) \
          return new IntBuiltin1<int, GETTER>(src,ioExpressions); \
-      return new IntBuiltin2<Array<unsigned char>, int, GETTER>(src,ioExpressions); \
+      return new IntBuiltin2<Array<unsigned char>, int, cppia_checked##GETTER>(src,ioExpressions); \
    } \
    if (function==HX_CSTRING( #SETTER ) ) \
    { \
       if (ioExpressions.size()==2) \
          return new VoidBuiltin2<int,int, SETTER>(src,ioExpressions); \
-      return new VoidBuiltin3<Array<unsigned char>,int,int,SETTER>(src,ioExpressions); \
+      return new VoidBuiltin3<Array<unsigned char>,int,int,cppia_checked##SETTER>(src,ioExpressions); \
    }
 
 
@@ -356,26 +397,26 @@ CppiaExpr *createGlobalBuiltin(CppiaExpr *src, String function, Expressions &ioE
    {
       if (ioExpressions.size()==1)
          return new FloatBuiltin1<int,float,__hxcpp_memory_get_float>(src,ioExpressions);
-      return new FloatBuiltin2<Array<unsigned char>,int,float,__hxcpp_memory_get_float>(src,ioExpressions);
+      return new FloatBuiltin2<Array<unsigned char>,int,float,cppia_checked__hxcpp_memory_get_float>(src,ioExpressions);
    }
    if (function==HX_CSTRING("__hxcpp_memory_set_float") )
    {
       if (ioExpressions.size()==2)
          return new VoidBuiltin2<int,float,__hxcpp_memory_set_float>(src,ioExpressions);
-      return new VoidBuiltin3<Array<unsigned char>,int,float,__hxcpp_memory_set_float>(src,ioExpressions);
+      return new VoidBuiltin3<Array<unsigned char>,int,float,cppia_checked__hxcpp_memory_set_float>(src,ioExpressions);
    }
 
    if (function==HX_CSTRING("__hxcpp_memory_get_double") )
    {
       if (ioExpressions.size()==1)
          return new FloatBuiltin1<int,double,__hxcpp_memory_get_double>(src,ioExpressions);
-      return new FloatBuiltin2<Array<unsigned char>,int,double,__hxcpp_memory_get_double>(src,ioExpressions);
+      return new FloatBuiltin2<Array<unsigned char>,int,double,cppia_checked__hxcpp_memory_get_double>(src,ioExpressions);
    }
    if (function==HX_CSTRING("__hxcpp_memory_set_double") )
    {
       if (ioExpressions.size()==2)
          return new VoidBuiltin2<int,double,__hxcpp_memory_set_double>(src,ioExpressions);
-      return new VoidBuiltin3<Array<unsigned char>,int,double,__hxcpp_memory_set_double>(src,ioExpressions);
+      return new VoidBuiltin3<Array<unsigned char>,int,double,cppia_checked__hxcpp_memory_set_double>(src,ioExpressions);
    }
    if (function==HX_CSTRING("__time_stamp") )
    {
