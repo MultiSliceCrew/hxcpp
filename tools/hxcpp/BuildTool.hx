@@ -472,6 +472,9 @@ class BuildTool
 
          group.preBuild();
 
+         if (group.mId=="haxe" && mDefines.exists("HXCPP_JUMBO") && !mDefines.exists("HXCPP_NO_JUMBO"))
+            makeJumbo(group);
+
          var to_be_compiled = new Array<File>();
 
          var cached = useCache && mCompiler.createCompilerVersion();
@@ -1530,6 +1533,73 @@ class BuildTool
          var sb = sizes.get(b.mDir + b.mName);
          return sa < sb ? 1 : (sa > sb ? -1 : 0);
       });
+   }
+
+   function makeJumbo(group:FileGroup)
+   {
+      var members = new Array<File>();
+      for(file in group.mFiles)
+      {
+         if (!StringTools.endsWith(file.mName, ".cpp") || file.mCompilerFlags.length>0 || file.mTags!=null || file.mEmbedName!=null || file.mScramble!=null)
+            continue;
+         if (file.mName.indexOf("__jumbo_")>=0 || file.mName.indexOf("__main__")>=0 || file.mName.indexOf("__lib__")>=0 || file.mName.indexOf("__boot__")>=0 || file.mName.indexOf("__resources__")>=0 || file.mName.indexOf("__files__")>=0)
+            continue;
+         members.push(file);
+      }
+      if (members.length<4)
+         return;
+
+      var requested = Std.parseInt(mDefines.get("HXCPP_JUMBO"));
+      var chunks = requested!=null && requested>1 ? requested : Std.int(Math.max(8, sCompileThreadCount*3));
+      if (chunks>members.length)
+         chunks = members.length;
+
+      var buckets = new Array<Array<File>>();
+      for(i in 0...chunks)
+         buckets.push([]);
+      for(file in members)
+      {
+         var hash = haxe.crypto.Md5.encode(file.mName);
+         var index = Std.parseInt("0x" + hash.substr(0,6)) % chunks;
+         buckets[index].push(file);
+      }
+
+      var dir = PathManager.combine(mCompiler.mObjDir, "jumbo");
+      PathManager.mkdir(dir);
+      var cwd = Sys.getCwd();
+      var made = 0;
+      for(index in 0...chunks)
+      {
+         var bucket = buckets[index];
+         if (bucket.length==0)
+            continue;
+         bucket.sort(function(a,b) return a.mName<b.mName ? -1 : (a.mName>b.mName ? 1 : 0));
+         var hashes = new Array<String>();
+         var lines = new Array<String>();
+         var depends = new Array<String>();
+         for(file in bucket)
+         {
+            var path = file.mDir + file.mName;
+            if (!PathManager.isAbsolute(path))
+               path = PathManager.combine(cwd, path);
+            path = StringTools.replace(path, "\\", "/");
+            hashes.push(File.getFileHash(path, null));
+            lines.push('#include "' + path + '"');
+            for(depend in file.mDepends)
+               if (depends.indexOf(depend)<0)
+                  depends.push(depend);
+            group.mFiles.remove(file.mName);
+         }
+         var content = "// " + haxe.crypto.Md5.encode(hashes.join(",")) + "\n" + lines.join("\n") + "\n";
+         var name = PathManager.combine(dir, "__jumbo_" + index + ".cpp");
+         if (!FileSystem.exists(name) || sys.io.File.getContent(name)!=content)
+            sys.io.File.saveContent(name, content);
+         var jumbo = new File(name, group);
+         jumbo.mDepends = depends;
+         group.addFile(jumbo);
+         made++;
+      }
+      Log.v('Jumbo build: ${members.length} files in $made chunks');
    }
 
    static function readDefine(defs:Map<String,String>, name:String):String

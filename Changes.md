@@ -1,6 +1,10 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Crash reports: hxcpp.CrashReport.install writes a report on SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL and SIGTRAP (Linux, macOS, Android, iOS) or an unhandled exception (Windows) with the native stack as module and offset, the Haxe stack when HXCPP_STACK_TRACE is on, and values from CrashReport.set, then passes the crash on to the system. Critical errors and writeException cover Haxe errors, and pending and clear read the reports on the next start
+* GC: hxcpp.GcControl holds automatic collections during gameplay with a growth limit, collects early in calm frames with idle, does a full collection and compaction for loading screens, keeps a soft heap limit and can collect on critical memory pressure
+* Tasks: TaskFuture.then chains work on the pool, TaskPool.after runs a task once its dependencies are done, TaskPool.reduce maps and joins ranges, hxcpp.TaskGroup follows a set of tasks with progress, a done listener and cancel, and hxcpp.FrameQueue runs main thread jobs within a time budget per frame
+* Build: HXCPP_JUMBO compiles the generated Haxe sources in combined chunks (HXCPP_JUMBO=N picks the chunk count), so headers are parsed once per chunk for faster clean builds. Files are bucketed by name so adding a class only rebuilds its chunk, and HXCPP_NO_JUMBO turns it off
 * GC: pause statistics through Gc.memInfo64 (10 collections, 11 major, 12 last pause ms, 13 total pause ms, 14 max pause ms, 15 seconds since the last collection, 16 compactions, 17 resets the pause totals) and the hxcpp.GcStats helper
 * hxcpp.Memory reads process resident, peak and virtual memory and device total and available memory on Windows, Linux, Android, macOS and iOS (phys_footprint and os_proc_available_memory), with pressure levels, onPressure listeners and canAfford
 * GC: allocation counters through Gc.memInfo64 (18 bytes handed to allocators including large blocks, 19 large bytes, 20 large allocations), with frame allocation, allocation rate and time until the next collection in hxcpp.GcStats

@@ -31,6 +31,7 @@ class TaskFuture<T>
    var waiters:Lock = new Lock();
    var waiting:Int = 0;
    var callbacks:Array<TaskFuture<T>->Void> = [];
+   var hooks:Array<Void->Void> = [];
 
    @:allow(hxcpp.TaskPool)
    function new(pool:TaskPool, job:Void->T, priority:Int, sequence:Int)
@@ -57,9 +58,43 @@ class TaskFuture<T>
       state = Cancelled;
       job = null;
       mutex.release();
-      pool.forget(this);
+      if (pool != null) pool.forget(this);
       finish();
       return true;
+   }
+
+   /**
+    * Runs `next` on the pool with this task's result once it is done, without going through the main thread.
+    * When this task fails or is cancelled, the returned task fails or is cancelled too.
+    */
+   public function then<R>(next:T->R, priority:Int = 0):TaskFuture<R>
+   {
+      var chained:TaskFuture<R> = pool.deferred(() -> next(result), priority);
+      whenFinished(function()
+      {
+         switch (state)
+         {
+            case Done: pool.schedule(chained);
+            case Failed: chained.complete(null, error, true);
+            default: chained.cancel();
+         }
+      });
+      return chained;
+   }
+
+   @:allow(hxcpp.TaskPool)
+   @:allow(hxcpp.TaskGroup)
+   function whenFinished(hook:Void->Void):Void
+   {
+      mutex.acquire();
+      if (finished)
+      {
+         mutex.release();
+         hook();
+         return;
+      }
+      hooks.push(hook);
+      mutex.release();
    }
 
    public function onComplete(callback:TaskFuture<T>->Void):TaskFuture<T>
@@ -132,10 +167,16 @@ class TaskFuture<T>
       mutex.acquire();
       var list = callbacks;
       callbacks = [];
+      var hookList = hooks;
+      hooks = [];
       var count = waiting;
       waiting = 0;
       mutex.release();
       for (_ in 0...count) waiters.release();
+      for (hook in hookList)
+      {
+         try hook() catch (e:Dynamic) pool.report(e);
+      }
       for (callback in list) pool.dispatch(() -> callback(this));
    }
 }
@@ -205,16 +246,98 @@ class TaskPool
 
    public function run<T>(job:Void->T, priority:Int = 0):TaskFuture<T>
    {
-      if (closed) throw '$name is shut down';
+      var future = deferred(job, priority);
+      schedule(future);
+      return future;
+   }
+
+   /**
+    * Runs `job` once every task in `dependencies` is done. Fails when one of them fails,
+    * and is cancelled when one of them is cancelled.
+    */
+   public function after<T>(dependencies:Array<TaskFuture<Dynamic>>, job:Void->T, priority:Int = 0):TaskFuture<T>
+   {
+      var future = deferred(job, priority);
+      if (dependencies == null || dependencies.length == 0)
+      {
+         schedule(future);
+         return future;
+      }
+      var lock = new Mutex();
+      var left = dependencies.length;
+      var settled = false;
+      for (dependency in dependencies)
+      {
+         dependency.whenFinished(function()
+         {
+            lock.acquire();
+            left--;
+            var last = left == 0;
+            var failed = dependency.state == Failed;
+            var cancelled = dependency.state == Cancelled;
+            var act = !settled && (last || failed || cancelled);
+            if (act) settled = true;
+            lock.release();
+            if (!act) return;
+            if (failed) future.complete(null, dependency.error, true);
+            else if (cancelled) future.cancel();
+            else schedule(future);
+         });
+      }
+      return future;
+   }
+
+   /**
+    * Splits `start...end` into chunks, maps each index on the pool and joins the results with `combine`.
+    */
+   public function reduce<R>(start:Int, end:Int, initial:R, map:Int->R, combine:(R, R) -> R, chunk:Int = 0):R
+   {
+      var count = end - start;
+      if (count <= 0) return initial;
+      if (chunk <= 0) chunk = Std.int(Math.max(1, Math.ceil(count / (threadCount * 4))));
+      var futures:Array<TaskFuture<R>> = [];
+      var from = start;
+      while (from < end)
+      {
+         var a = from;
+         var b = Std.int(Math.min(end, from + chunk));
+         futures.push(run(function()
+         {
+            var value:R = map(a);
+            for (i in a + 1...b) value = combine(value, map(i));
+            return value;
+         }));
+         from = b;
+      }
+      var total = initial;
+      for (future in futures) total = combine(total, future.get());
+      return total;
+   }
+
+   @:allow(hxcpp.TaskFuture)
+   function deferred<T>(job:Void->T, priority:Int):TaskFuture<T>
+   {
       mutex.acquire();
       var future = new TaskFuture<T>(this, job, priority, sequence++);
+      mutex.release();
+      return future;
+   }
+
+   @:allow(hxcpp.TaskFuture)
+   function schedule<T>(future:TaskFuture<T>):Void
+   {
+      if (closed)
+      {
+         future.complete(null, '$name is shut down', true);
+         return;
+      }
+      mutex.acquire();
       var index = queue.length;
-      while (index > 0 && (cast queue[index - 1] : TaskFuture<Dynamic>).priority < priority)
+      while (index > 0 && (cast queue[index - 1] : TaskFuture<Dynamic>).priority < future.priority)
          index--;
       queue.insert(index, future);
       mutex.release();
       signal.release();
-      return future;
    }
 
    public function runVoid(job:Void->Void, priority:Int = 0):TaskFuture<Bool>
@@ -303,6 +426,7 @@ class TaskPool
    }
 
    @:allow(hxcpp.TaskFuture)
+   @:allow(hxcpp.TaskGroup)
    function dispatch(callback:Void->Void)
    {
       if (callbacksOnMain) mainQueue.add(callback);
@@ -312,6 +436,7 @@ class TaskPool
       }
    }
 
+   @:allow(hxcpp.TaskFuture)
    function report(e:Dynamic)
    {
       if (onError != null) onError(e);
