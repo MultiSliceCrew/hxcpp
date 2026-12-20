@@ -386,7 +386,7 @@ class CrashReport
     * the Haxe stack when the build has HXCPP_STACK_TRACE, and every value from `set()`.
     * The crash still reaches the system afterwards, so Android tombstones and Windows error reports keep working.
     */
-   public static function install(dir:String, ?app:String):Bool
+   public static function install(dir:String, ?app:String, handleCritical:Bool = true):Bool
    {
       #if cpp
       if (dir == null || dir == "") return false;
@@ -401,7 +401,7 @@ class CrashReport
       directory = dir;
       final name:String = app != null ? app : "";
       installed = untyped __cpp__('hxcpp_crash_install({0}.utf8_str(), {1}.utf8_str())', dir, name);
-      if (installed) untyped __cpp__('__hxcpp_set_critical_error_handler({0})', onCritical);
+      if (installed && handleCritical) untyped __cpp__('__hxcpp_set_critical_error_handler({0})', onCritical);
       return installed;
       #else
       return false;
@@ -468,6 +468,22 @@ class CrashReport
       #else
       return [];
       #end
+   }
+
+   /**
+    * The reason line of a report, such as `SIGSEGV (bad memory access)`.
+    */
+   public static function reason(path:String):Null<String>
+   {
+      #if sys
+      try
+      {
+         for (line in sys.io.File.getContent(path).split("\n"))
+            if (StringTools.startsWith(line, "Reason: ")) return line.substr(8);
+      }
+      catch (_:Dynamic) {}
+      #end
+      return null;
    }
 
    /**
