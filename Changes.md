@@ -1,6 +1,9 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Hashing: hxcpp.Hash with native xxHash64, xxHash32, CRC32 (continuable) and FNV-1a 64 over Bytes or a range of them, hex helpers and a file checksum, in the shared header hx/FastHash.h
+* Files: hxcpp.MappedFile maps a file read-only (mmap on Linux, Android, macOS and iOS, file mapping on Windows) so parts of big files can be read, copied into Bytes or hashed without loading them whole, with read-ahead and drop hints
+* Files: hxcpp.FileWatcher reports added, changed and removed files in a folder and its subfolders without blocking, from inotify on Linux and Android and by comparing the folder on a timer elsewhere
 * Crash reports: hxcpp.CrashReport.install writes a report on SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL and SIGTRAP (Linux, macOS, Android, iOS) or an unhandled exception (Windows) with the native stack as module and offset, the Haxe stack when HXCPP_STACK_TRACE is on, and values from CrashReport.set, then passes the crash on to the system. Critical errors and writeException cover Haxe errors, and pending and clear read the reports on the next start
 * GC: hxcpp.GcControl holds automatic collections during gameplay with a growth limit, collects early in calm frames with idle, does a full collection and compaction for loading screens, keeps a soft heap limit and can collect on critical memory pressure
 * Tasks: TaskFuture.then chains work on the pool, TaskPool.after runs a task once its dependencies are done, TaskPool.reduce maps and joins ranges, hxcpp.TaskGroup follows a set of tasks with progress, a done listener and cancel, and hxcpp.FrameQueue runs main thread jobs within a time budget per frame
