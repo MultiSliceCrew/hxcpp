@@ -530,7 +530,10 @@ class BuildTool
          var someCompiled = to_be_compiled.length > 0;
 
          if (to_be_compiled.length > 1 && !mDefines.exists("HXCPP_KEEP_COMPILE_ORDER"))
+         {
+            CompileCache.loadHistory(mCompiler.mObjDir);
             sortLargestFirst(to_be_compiled);
+         }
 
          var pchStamp:Null<Float> = null;
          if (group.mPrecompiledHeader!="")
@@ -761,6 +764,8 @@ class BuildTool
                if (report != "")
                   Log.info('${Log.YELLOW}${report}${Log.NORMAL}');
             }
+
+            CompileCache.saveHistory();
 
             var reportPath = readDefine(mDefines, "HXCPP_BUILD_REPORT");
             if (reportPath != null && reportPath != "")
@@ -1518,6 +1523,7 @@ class BuildTool
    static function sortLargestFirst(files:Array<File>)
    {
       var sizes = new Map<String,Float>();
+      var known = new Array<{bytes:Float, seconds:Float}>();
       for(file in files)
       {
          var size:Float = 0;
@@ -1527,6 +1533,27 @@ class BuildTool
          }
          catch(e:Dynamic) { }
          sizes.set(file.mDir + file.mName, size);
+         var seconds = CompileCache.historyTime(file.mName);
+         if (seconds != null && size > 0)
+            known.push({bytes: size, seconds: seconds});
+      }
+      if (known.length > 0)
+      {
+         // Expected seconds: the measured time when there is one, else the size at the average speed.
+         var bytes = 0.0;
+         var seconds = 0.0;
+         for(entry in known)
+         {
+            bytes += entry.bytes;
+            seconds += entry.seconds;
+         }
+         var perByte = bytes > 0 ? seconds / bytes : 0;
+         for(file in files)
+         {
+            var key = file.mDir + file.mName;
+            var time = CompileCache.historyTime(file.mName);
+            sizes.set(key, time != null ? time : sizes.get(key) * perByte);
+         }
       }
       files.sort(function(a,b) {
          var sa = sizes.get(a.mDir + a.mName);
@@ -1548,6 +1575,16 @@ class BuildTool
       }
       if (members.length<4)
          return;
+
+      var hashCache = new Map<String,String>();
+      var hot = jumboHotFiles(members, hashCache);
+      if (hot.length > 0)
+      {
+         members = members.filter(function(file) return hot.indexOf(file.mName) < 0);
+         Log.v('Jumbo build: ${hot.length} recently edited files compile on their own');
+         if (members.length<4)
+            return;
+      }
 
       var requested = Std.parseInt(mDefines.get("HXCPP_JUMBO"));
       var chunks = requested!=null && requested>1 ? requested : Std.int(Math.max(8, sCompileThreadCount*3));
@@ -1583,7 +1620,7 @@ class BuildTool
             if (!PathManager.isAbsolute(path))
                path = PathManager.combine(cwd, path);
             path = StringTools.replace(path, "\\", "/");
-            hashes.push(File.getFileHash(path, null));
+            hashes.push(File.getFileHash(path, hashCache));
             lines.push('#include "' + path + '"');
             for(depend in file.mDepends)
                if (depends.indexOf(depend)<0)
@@ -1600,6 +1637,89 @@ class BuildTool
          made++;
       }
       Log.v('Jumbo build: ${members.length} files in $made chunks');
+   }
+
+   /**
+      Files edited in the last few builds stay out of the jumbo chunks, so editing one class again only
+      recompiles that class instead of its whole chunk. A file joins its chunk again after
+      HXCPP_JUMBO_HOT_BUILDS builds (10 by default) without changes; HXCPP_JUMBO_HOT=0 turns this off.
+   **/
+   function jumboHotFiles(members:Array<File>, hashCache:Map<String,String>):Array<String>
+   {
+      var setting = readDefine(mDefines, "HXCPP_JUMBO_HOT");
+      if (setting == "0")
+         return [];
+      var keepFor = Std.parseInt(readDefine(mDefines, "HXCPP_JUMBO_HOT_BUILDS"));
+      if (keepFor == null || keepFor < 1)
+         keepFor = 10;
+      var limit = Std.int(Math.max(4, members.length / 20));
+
+      var dir = PathManager.combine(mCompiler.mObjDir, "jumbo");
+      var statePath = PathManager.combine(dir, "hot.txt");
+      var build = 0;
+      var hashes = new Map<String,String>();
+      var lastChanged = new Map<String,Int>();
+      try
+      {
+         if (FileSystem.exists(statePath))
+         {
+            var lines = sys.io.File.getContent(statePath).split("\n");
+            build = Std.parseInt(lines[0]);
+            if (build == null)
+               build = 0;
+            for(i in 1...lines.length)
+            {
+               var parts = lines[i].split("\t");
+               if (parts.length == 3)
+               {
+                  hashes.set(parts[2], parts[0]);
+                  lastChanged.set(parts[2], Std.parseInt(parts[1]));
+               }
+            }
+         }
+      }
+      catch(e:Dynamic) { }
+
+      var firstBuild = !hashes.keys().hasNext();
+      build++;
+      var cwd = Sys.getCwd();
+      var current = new Map<String,String>();
+      for(file in members)
+      {
+         var path = file.mDir + file.mName;
+         if (!PathManager.isAbsolute(path))
+            path = PathManager.combine(cwd, path);
+         var hash = File.getFileHash(StringTools.replace(path, "\\", "/"), hashCache);
+         current.set(file.mName, hash);
+         var previous = hashes.get(file.mName);
+         if (!firstBuild && previous != null && previous != hash)
+            lastChanged.set(file.mName, build);
+      }
+
+      var hot = new Array<{name:String, build:Int}>();
+      for(name in current.keys())
+      {
+         var changed = lastChanged.get(name);
+         if (changed != null && changed > 0 && build - changed < keepFor)
+            hot.push({name: name, build: changed});
+      }
+      hot.sort(function(a,b) return b.build - a.build);
+      if (hot.length > limit)
+         hot = hot.slice(0, limit);
+
+      var lines = [Std.string(build)];
+      for(name in current.keys())
+      {
+         var changed = lastChanged.get(name);
+         lines.push(current.get(name) + "\t" + (changed == null ? 0 : changed) + "\t" + name);
+      }
+      try
+      {
+         PathManager.mkdir(dir);
+         sys.io.File.saveContent(statePath, lines.join("\n"));
+      }
+      catch(e:Dynamic) { }
+      return [for(entry in hot) entry.name];
    }
 
    static function readDefine(defs:Map<String,String>, name:String):String

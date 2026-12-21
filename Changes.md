@@ -1,6 +1,8 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Build: with HXCPP_JUMBO, files edited in the last builds leave their jumbo chunk and compile on their own, so editing the same class again rebuilds only that class instead of its whole chunk. They go back after HXCPP_JUMBO_HOT_BUILDS builds without changes (10 by default), at most a twentieth of the files are kept out, and HXCPP_JUMBO_HOT=0 turns it off
+* Build: compile times are kept in compile-times.txt in the obj folder and the next build starts the files that took longest, using the measured time instead of the file size, which shortens the wait for the last files on every core
 * Hashing: hxcpp.Hash with native xxHash64, xxHash32, CRC32 (continuable) and FNV-1a 64 over Bytes or a range of them, hex helpers and a file checksum, in the shared header hx/FastHash.h
 * Files: hxcpp.MappedFile maps a file read-only (mmap on Linux, Android, macOS and iOS, file mapping on Windows) so parts of big files can be read, copied into Bytes or hashed without loading them whole, with read-ahead and drop hints
 * Files: hxcpp.FileWatcher reports added, changed and removed files in a folder and its subfolders without blocking, from inotify on Linux and Android and by comparing the folder on a timer elsewhere

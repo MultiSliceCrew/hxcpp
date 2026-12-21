@@ -139,6 +139,62 @@ class CompileCache
       statsMutex.release();
    }
 
+   static var history:Map<String,Float> = null;
+   static var historyPath:String = null;
+
+   /**
+      Compile times from earlier builds, kept in the obj folder, so the slowest files can start first
+      even when they are not the biggest ones (heavy templates and inlined code).
+   **/
+   public static function loadHistory(inObjDir:String)
+   {
+      var path = PathManager.combine(inObjDir, "compile-times.txt");
+      if (historyPath == path)
+         return;
+      historyPath = path;
+      history = new Map<String,Float>();
+      try
+      {
+         if (FileSystem.exists(path))
+            for(line in sys.io.File.getContent(path).split("\n"))
+            {
+               var tab = line.indexOf("\t");
+               if (tab > 0)
+               {
+                  var seconds = Std.parseFloat(line.substr(0, tab));
+                  if (!Math.isNaN(seconds))
+                     history.set(line.substr(tab + 1), seconds);
+               }
+            }
+      }
+      catch(e:Dynamic) { }
+   }
+
+   public static function historyTime(inName:String):Null<Float>
+   {
+      return history == null ? null : history.get(inName);
+   }
+
+   public static function saveHistory()
+   {
+      if (historyPath == null)
+         return;
+      statsMutex.acquire();
+      for(entry in times)
+         history.set(entry.name, entry.seconds);
+      statsMutex.release();
+      var lines = [for(name in history.keys()) Math.round(history.get(name) * 1000) / 1000 + "\t" + name];
+      lines.sort(function(a,b) return a < b ? -1 : (a > b ? 1 : 0));
+      try
+      {
+         var dir = haxe.io.Path.directory(historyPath);
+         if (dir != "" && !FileSystem.exists(dir))
+            PathManager.mkdir(dir);
+         sys.io.File.saveContent(historyPath, lines.join("\n"));
+      }
+      catch(e:Dynamic) { }
+   }
+
    public static function slowest(inCount:Int):Array<{name:String, seconds:Float}>
    {
       statsMutex.acquire();
