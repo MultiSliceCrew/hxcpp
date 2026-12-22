@@ -1604,6 +1604,7 @@ class BuildTool
          buckets[index].push(file);
       }
 
+      var scriptable = mDefines.exists("scriptable");
       var dir = PathManager.combine(mCompiler.mObjDir, "jumbo");
       PathManager.mkdir(dir);
       var cwd = Sys.getCwd();
@@ -1624,7 +1625,13 @@ class BuildTool
                path = PathManager.combine(cwd, path);
             path = StringTools.replace(path, "\\", "/");
             hashes.push(File.getFileHash(path, hashCache));
+            var clashes = scriptable ? jumboClashes(path) : [];
+            var suffix = "_J" + hashes.length;
+            for(name in clashes)
+               lines.push("#define " + name + " " + name + suffix);
             lines.push('#include "' + path + '"');
+            for(name in clashes)
+               lines.push("#undef " + name);
             for(depend in file.mDepends)
                if (depends.indexOf(depend)<0)
                   depends.push(depend);
@@ -1640,6 +1647,32 @@ class BuildTool
          made++;
       }
       Log.v('Jumbo build: ${members.length} files in $made chunks');
+   }
+
+   function jumboClashes(path:String):Array<String>
+   {
+      var names = new Array<String>();
+      var text = sys.io.File.getContent(path);
+      if (text.indexOf("CPPIA_CALL") < 0 && text.indexOf("__scriptableFunctions") < 0)
+         return names;
+      var known = new Map<String,Bool>();
+      var at = text.indexOf("CPPIA_CALL ");
+      while(at >= 0)
+      {
+         var from = at + 11;
+         var to = text.indexOf("(", from);
+         if (to < 0)
+            break;
+         var name = StringTools.trim(text.substring(from, to));
+         if (~/^\w+$/.match(name) && !known.exists(name))
+         {
+            known.set(name, true);
+            names.push(name);
+         }
+         at = text.indexOf("CPPIA_CALL ", to);
+      }
+      names.push("__scriptableFunctions");
+      return names;
    }
 
    /**

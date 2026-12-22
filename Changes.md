@@ -1,6 +1,7 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Build: HXCPP_JUMBO works with cppia hosts (-D scriptable). The script functions that every class declares with the same names clashed when files were joined, so each file in a chunk now gets its own names
 * SSL: on iOS and tvOS a site is only accepted when the system trusts its whole certificate chain and the certificate is for that site. Before, a certificate for another site or a chain signed by an unknown authority was accepted. The intermediates the site sends are given to the system too
 * SSL: macOS asks the system when the bundled roots do not know a certificate, so certificates trusted in the Keychain work, and it still connects when the root keychain can not be opened. A custom CA store stays strict on every Apple platform
 * CPU: Cpu.setQos and Cpu.qos pick a thread priority on every platform, using quality of service classes on macOS and iOS, where setNice now works too. Cpu.performanceCoreCount and efficiencyCoreCount read the core types of Apple chips, Cpu.currentCore works there, and Cpu.setRealtime gives a thread a fixed share of each period for audio
