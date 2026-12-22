@@ -1,6 +1,8 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Floats: hxcpp.FastFloat copies, fills, scales, adds, clamps and measures 32-bit float buffers, transforms points and builds textured quads with NEON on ARM64 and SSE2 on x86, in the shared header hx/FastFloat.h
+* Memory: hxcpp.Memory.trim gives memory freed by native code back to the system (malloc_trim, M_PURGE, malloc_zone_pressure_relief or HeapCompact), and GcControl.loading calls it after collecting
 * Build: with HXCPP_JUMBO, files edited in the last builds leave their jumbo chunk and compile on their own, so editing the same class again rebuilds only that class instead of its whole chunk. They go back after HXCPP_JUMBO_HOT_BUILDS builds without changes (10 by default), at most a twentieth of the files are kept out, and HXCPP_JUMBO_HOT=0 turns it off
 * Build: compile times are kept in compile-times.txt in the obj folder and the next build starts the files that took longest, using the measured time instead of the file size, which shortens the wait for the last files on every core
 * Hashing: hxcpp.Hash with native xxHash64, xxHash32, CRC32 (continuable) and FNV-1a 64 over Bytes or a range of them, hex helpers and a file checksum, in the shared header hx/FastHash.h

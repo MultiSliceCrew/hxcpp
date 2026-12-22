@@ -17,6 +17,7 @@ enum abstract MemoryPressure(Int) to Int
 #endif
 #elif defined(__APPLE__)
 #include <TargetConditionals.h>
+#include <malloc/malloc.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <sys/resource.h>
@@ -32,7 +33,37 @@ enum abstract MemoryPressure(Int) to Int
 #include <string.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#elif defined(__GLIBC__)
+#include <malloc.h>
 #endif
+#endif
+
+static bool hxcpp_mem_trim()
+{
+#if defined(_WIN32)
+   HANDLE heaps[64];
+   DWORD count = GetProcessHeaps(64, heaps);
+   if (count > 64) count = 64;
+   for (DWORD i = 0; i < count; i++) HeapCompact(heaps[i], 0);
+   return count > 0;
+#elif defined(__APPLE__)
+   malloc_zone_pressure_relief(NULL, 0);
+   return true;
+#elif defined(__ANDROID__)
+   typedef int (*mallopt_t)(int, int);
+   static mallopt_t purge = (mallopt_t)dlsym(RTLD_DEFAULT, "mallopt");
+   if (!purge) return false;
+   if (purge(-104, 0) == 1) return true;
+   return purge(-101, 0) == 1;
+#elif defined(__GLIBC__)
+   malloc_trim(0);
+   return true;
+#else
+   return false;
+#endif
+}
 
 static double hxcpp_mem_resident()
 {
@@ -247,6 +278,22 @@ class Memory
       final available = systemAvailable;
       if (total <= 0 || available <= 0) return true;
       return available - bytes > total * criticalRatio;
+   }
+
+   /**
+      Gives memory that native code already freed back to the system. The allocator keeps freed blocks, such as the
+      pixels of images that were only needed for the upload, so the process looks bigger than it is and is killed
+      sooner in the background. It takes a few milliseconds, so call it after loading and not during gameplay.
+      Collect first, `GcControl.loading()` does both.
+      Returns false where the platform has no such call.
+   **/
+   public static function trim():Bool
+   {
+      #if cpp
+      return untyped __cpp__('hxcpp_mem_trim()');
+      #else
+      return false;
+      #end
    }
 
    public static function format(bytes:Float):String

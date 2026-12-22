@@ -136,12 +136,14 @@ class GcControl
    }
 
    /**
-    * A full collection and compaction, for loading screens and scene changes.
+    * A full collection and compaction, then freed native memory goes back to the system. For loading screens and
+    * scene changes.
     */
    public static function loading():Void
    {
       Gc.run(true);
       Gc.compact();
+      Memory.trim();
    }
 
    /**
