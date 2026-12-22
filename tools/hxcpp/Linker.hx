@@ -290,6 +290,8 @@ class Linker
 
          args = args.concat(libs);
 
+         AppleTools.prepareLinkCache(mFlags);
+
          var lib_name = mLibDir!="" ? mLibDir+"/"+file_name : out_name;
          var result = ProcessManager.runCommand("", mExe, args, true, true, false,
              "\x1b[1mLink: \x1b[0m" + lib_name);

@@ -5,6 +5,7 @@
 
 
 <include name="toolchain/gcc-toolchain.xml"/>
+<setenv name="MACOSX_DEPLOYMENT_TARGET" value="11.0" if="HXCPP_ARM64" unless="MACOSX_DEPLOYMENT_TARGET"/>
 <setenv name="MACOSX_DEPLOYMENT_TARGET" value="10.9" unless="MACOSX_DEPLOYMENT_TARGET"/>
 <path name="${DEVELOPER_DIR}/usr/bin" />
 <set name="HXCPP_LTO_THIN" value="1" if="HXCPP_OPTIMIZE_LINK_INCREMENTAL"/>
@@ -57,6 +58,8 @@
   <ext value=".o"/>
   <getversion value="xcrun --sdk macosx${MACOSX_VER} clang++ -v" if="HXCPP_CLANG" />
   <flag value="-pipe" unless="HXCPP_NO_PIPE"/>
+  <flag value="-mcpu=${HXCPP_APPLE_CPU}" if="HXCPP_APPLE_CPU HXCPP_ARM64"/>
+  <flag value="-gline-tables-only" if="HXCPP_DSYM" unless="debug || HXCPP_DEBUG_LINK"/>
   <flag value="-fno-math-errno" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
   <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
   <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
@@ -67,7 +70,9 @@
   <exe name="xcrun --sdk macosx${MACOSX_VER} clang++" if="HXCPP_CLANG" />
   <fromfile value="" if="GCC_OLD" />
   <flag value="-Wl,-bundle,-bundle_loader,${dll_import_link}" if="dll_import_link" />
-  <flag value="-Wl,-cache_path_lto,/tmp" if="HXCPP_LTO_THIN" unless="debug"/>
+  <flag value="-Wl,-cache_path_lto,${HXCPP_COMPILE_CACHE}/thinlto" if="HXCPP_LTO_THIN HXCPP_COMPILE_CACHE" unless="debug"/>
+  <flag value="-Wl,-cache_path_lto,/tmp" if="HXCPP_LTO_THIN" unless="debug || HXCPP_COMPILE_CACHE"/>
+  <flag value="-Wl,-dead_strip" unless="debug || HXCPP_APPLE_NO_DEAD_STRIP"/>
   <cppflag value="-stdlib=libc++" unless="STDLIBCPP" />
   <cppflag value="-stdlib=libstdc++" if="STDLIBCPP" />
   <mmflag value="-stdlib=libc++" unless="STDLIBCPP" />
@@ -96,7 +101,10 @@
   <flag value="-rpath" />
   <flag value="@executable_path"/>
   <flag value="-Wl,-rpath,${HXCPP_RPATH}" if="HXCPP_RPATH" />
-  <flag value="-Wl,-cache_path_lto,/tmp" if="HXCPP_OPTIMIZE_LINK_INCREMENTAL" unless="debug"/>
+  <flag value="-Wl,-cache_path_lto,${HXCPP_COMPILE_CACHE}/thinlto" if="HXCPP_LTO_THIN HXCPP_COMPILE_CACHE" unless="debug"/>
+  <flag value="-Wl,-cache_path_lto,/tmp" if="HXCPP_LTO_THIN" unless="debug || HXCPP_COMPILE_CACHE"/>
+  <flag value="-Wl,-dead_strip" unless="debug || HXCPP_APPLE_NO_DEAD_STRIP"/>
+  <flag value="-Wl,-export_dynamic" unless="debug || HXCPP_APPLE_NO_DEAD_STRIP"/>
   <fromfile value="" if="GCC_OLD" />
   <cppflag value="-stdlib=libc++" unless="STDLIBCPP" />
   <cppflag value="-stdlib=libstdc++" if="STDLIBCPP" />

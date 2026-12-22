@@ -11,6 +11,12 @@
 #include <mutex>
 #include <thread>
 #include <condition_variable>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <pthread.h>
+#include <sys/qos.h>
+#include <sys/sysctl.h>
+#endif
 
 #ifdef __EMSCRIPTEN__
    #include <emscripten/stack.h>
@@ -198,7 +204,9 @@ static bool sGcVerifyGenerational = false;
 
 
 #if HX_HAS_ATOMIC && (HXCPP_GC_DEBUG_LEVEL==0) && !defined(HXCPP_GC_VERIFY) && !defined(__EMSCRIPTEN__)
-  #if defined(HX_MACOS) || defined(HX_WINDOWS) || defined(HX_LINUX)
+  #if defined(HXCPP_GC_THREADS)
+  enum { MAX_GC_THREADS = HXCPP_GC_THREADS < 1 ? 1 : HXCPP_GC_THREADS > 8 ? 8 : HXCPP_GC_THREADS };
+  #elif defined(__APPLE__) || defined(HX_WINDOWS) || defined(HX_LINUX)
   enum { MAX_GC_THREADS = 4 };
   #else
   enum { MAX_GC_THREADS = 2 };
@@ -623,6 +631,29 @@ enum ThreadPoolJob
 };
 
 int sgThreadCount = 0;
+
+static int GetGcThreadLimit()
+{
+   #if defined(__APPLE__) && !defined(HXCPP_GC_THREADS)
+   static int limit = 0;
+   if (limit==0)
+   {
+      int fast = 0;
+      size_t size = sizeof(fast);
+      if (sysctlbyname("hw.perflevel0.physicalcpu", &fast, &size, 0, 0)!=0)
+         fast = 0;
+      #if TARGET_OS_OSX
+      if (fast<1)
+         fast = MAX_GC_THREADS;
+      #endif
+      limit = std::min((int)MAX_GC_THREADS, std::max(fast, 2));
+   }
+   return limit;
+   #else
+   return MAX_GC_THREADS;
+   #endif
+}
+
 static ThreadPoolJob sgThreadPoolJob = tpjNone;
 static bool sgThreadPoolAbort = false;
 
@@ -4559,6 +4590,10 @@ public:
 
    static void SThreadLoop( void *inInfo )
    {
+      #if defined(__APPLE__)
+      pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+      pthread_setname_np("hxcpp GC");
+      #endif
       sGlobalAlloc->ThreadLoop((int)(size_t)inInfo);
    }
 
@@ -4628,7 +4663,7 @@ public:
       if (!sThreadPoolInit)
       {
          sThreadPoolInit = true;
-         for(int i=0;i<MAX_GC_THREADS;i++)
+         for(int i=0;i<GetGcThreadLimit();i++)
             CreateWorker(i);
       }
 
@@ -4636,7 +4671,7 @@ public:
 
       sgThreadPoolJob = inJob;
 
-      sgThreadCount = inThreadLimit<0 ? MAX_GC_THREADS : std::min((int)MAX_GC_THREADS, inThreadLimit) ;
+      sgThreadCount = inThreadLimit<0 ? GetGcThreadLimit() : std::min(GetGcThreadLimit(), inThreadLimit) ;
 
       int start = std::min(inWorkers, sgThreadCount );
 

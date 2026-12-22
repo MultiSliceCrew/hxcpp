@@ -776,6 +776,9 @@ class BuildTool
 
             if (output!="")
             {
+               if (mDefines.exists("macos") && (target.mToolID=="exe" || target.mToolID=="dll") && readDefine(mDefines,"HXCPP_DSYM")!=null)
+                  AppleTools.writeSymbols(output);
+
                if (mStripper!=null)
                {
                   if (target.mToolID=="exe" || target.mToolID=="dll")
@@ -2727,6 +2730,8 @@ class BuildTool
                   //trace(Sys.getEnv("PATH"));
                case "compiler" :
                   mCompiler = createCompiler(el,mCompiler);
+                  if (mDefines.exists("apple") && !mDefines.exists("LEGACY_MACOSX_SDK") && readDefine(mDefines,"HXCPP_KEEP_XCRUN")==null)
+                     mCompiler.mExe = AppleTools.resolve(mCompiler.mExe);
 
                case "stripper" :
                   mStripper = createStripper(el,mStripper);

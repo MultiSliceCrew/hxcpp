@@ -222,9 +222,16 @@ class TaskPool
    var exited:Semaphore = new Semaphore(0);
    var sequence:Int = 0;
 
-   public function new(?threads:Int, name:String = "TaskPool")
+   public var qos(default, null):Null<Cpu.ThreadQos>;
+
+   public function new(?threads:Int, name:String = "TaskPool", ?qos:Cpu.ThreadQos)
    {
       this.name = name;
+      #if (ios || mac || macos)
+      this.qos = qos == null ? UserInitiated : qos;
+      #else
+      this.qos = qos;
+      #end
       threadCount = threads != null && threads > 0 ? threads : defaultThreads();
       for (index in 0...threadCount)
          Thread.create(worker.bind(index));
@@ -445,6 +452,7 @@ class TaskPool
    function worker(index:Int)
    {
       try Cpu.setThreadName('$name ${index + 1}') catch (_:Dynamic) {}
+      if (qos != null) Cpu.setQos(qos);
       while (true)
       {
          signal.acquire();

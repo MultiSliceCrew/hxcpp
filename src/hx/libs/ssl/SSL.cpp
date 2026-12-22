@@ -23,6 +23,9 @@ typedef int SOCKET;
 #if defined(IPHONE) || defined(APPLETV)
 #include <CoreFoundation/CoreFoundation.h>
 #endif
+#if defined(NEKO_MAC) || defined(IPHONE) || defined(APPLETV)
+#define HX_SSL_SYSTEM_TRUST
+#endif
 
 #if defined(HX_NX)
 #include <switch.h>
@@ -124,9 +127,11 @@ struct sslcert : public hx::Object
 
 	mbedtls_x509_crt *c;
 	bool head;
+	bool system;
 
 	void create(const mbedtls_x509_crt *inC)
 	{
+		system = false;
 
 		if( inC ){
 			c = (mbedtls_x509_crt *)inC;
@@ -450,35 +455,56 @@ static int verify_callback(void* param, mbedtls_x509_crt *crt, int depth, uint32
 	CertCloseStore(store, 0);
 	return 0;
 }
-#elif defined(IPHONE) || defined(APPLETV)
-static int verify_callback(void *data, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
-	// use mbedtls validate the chain structure and we validate with the iOS system trust store to replace the missing CA bundle
-	if (depth != 0) {
+#elif defined(HX_SSL_SYSTEM_TRUST)
+static bool _hx_ssl_system_trusts( mbedtls_x509_crt *crt ) {
+	CFMutableArrayRef certs = CFArrayCreateMutable( NULL, 0, &kCFTypeArrayCallBacks );
+	if( !certs ) return false;
+	for( mbedtls_x509_crt *item = crt; item && item->raw.p; item = item->next ){
+		CFDataRef data = CFDataCreate( NULL, item->raw.p, item->raw.len );
+		if( !data ) continue;
+		SecCertificateRef cert = SecCertificateCreateWithData( NULL, data );
+		CFRelease( data );
+		if( !cert ) continue;
+		CFArrayAppendValue( certs, cert );
+		CFRelease( cert );
+	}
+
+	bool trusted = false;
+	SecPolicyRef policy = SecPolicyCreateSSL( true, NULL );
+	SecTrustRef trust = NULL;
+	if( policy && CFArrayGetCount( certs ) > 0 && SecTrustCreateWithCertificates( certs, policy, &trust ) == errSecSuccess && trust ){
+		if( __builtin_available(macOS 10.14, iOS 12.0, tvOS 12.0, *) ){
+			CFErrorRef error = NULL;
+			trusted = SecTrustEvaluateWithError( trust, &error );
+			if( error ) CFRelease( error );
+		}else{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+			SecTrustResultType result = kSecTrustResultInvalid;
+			trusted = SecTrustEvaluate( trust, &result ) == errSecSuccess && (result == kSecTrustResultUnspecified || result == kSecTrustResultProceed);
+#pragma clang diagnostic pop
+		}
+	}
+	if( trust ) CFRelease( trust );
+	if( policy ) CFRelease( policy );
+	CFRelease( certs );
+	return trusted;
+}
+
+static int verify_callback( void *system, mbedtls_x509_crt *crt, int depth, uint32_t *flags ) {
+	if( !system )
+		return 0;
+	static thread_local uint32_t issuers = 0;
+	if( depth != 0 ){
+		issuers |= *flags;
 		*flags = 0;
 		return 0;
 	}
-
-	CFDataRef derData = CFDataCreate(NULL, crt->raw.p, crt->raw.len);
-	if (!derData) return 0;
-
-	SecCertificateRef secCert = SecCertificateCreateWithData(NULL, derData);
-	CFRelease(derData);
-	if (!secCert) return 0;
-
-	SecPolicyRef policy = SecPolicyCreateSSL(true, NULL);
-	CFArrayRef certs = CFArrayCreate(NULL, (const void **)&secCert, 1, &kCFTypeArrayCallBacks);
-	SecTrustRef trust = NULL;
-	SecTrustCreateWithCertificates(certs, policy, &trust);
-	CFRelease(certs);
-	CFRelease(policy);
-	CFRelease(secCert);
-
-	CFErrorRef err = NULL;
-	bool trusted = SecTrustEvaluateWithError(trust, &err);
-	CFRelease(trust);
-	if (err) CFRelease(err);
-
-	if (trusted) *flags = 0;
+	uint32_t all = issuers | *flags;
+	issuers = 0;
+	if( (all & ~(uint32_t)MBEDTLS_X509_BADCERT_CN_MISMATCH) == 0 )
+		return 0;
+	*flags = _hx_ssl_system_trusts( crt ) ? (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) : all;
 	return 0;
 }
 #endif
@@ -493,7 +519,7 @@ Dynamic _hx_ssl_conf_new( bool server ) {
 		conf->destroy();
 		ssl_error( ret );
 	}
-#if defined(NEKO_WINDOWS) || defined(IPHONE) || defined(APPLETV)
+#if defined(NEKO_WINDOWS)
 	mbedtls_ssl_conf_verify(conf->c, verify_callback, NULL);
 #endif
 	mbedtls_ssl_conf_rng( conf->c, mbedtls_ctr_drbg_random, &ctr_drbg );
@@ -510,6 +536,9 @@ void _hx_ssl_conf_set_ca( Dynamic hconf, Dynamic hcert ) {
 	if( hcert.mPtr ){
 		sslcert *cert = val_cert(hcert);
 		mbedtls_ssl_conf_ca_chain( conf->c, cert->c, NULL );
+#ifdef HX_SSL_SYSTEM_TRUST
+		mbedtls_ssl_conf_verify( conf->c, verify_callback, cert->system ? (void *)conf->c : NULL );
+#endif
 	}else{
 		mbedtls_ssl_conf_ca_chain( conf->c, NULL, NULL );
 	}
@@ -623,8 +652,12 @@ static Dynamic _hx_ssl_cert_load_system(){
 	sslcert *chain = NULL;
 
 	// Load keychain
-	if( SecKeychainOpen("/System/Library/Keychains/SystemRootCertificates.keychain",&keychain) != errSecSuccess )
-		return null();
+	if( SecKeychainOpen("/System/Library/Keychains/SystemRootCertificates.keychain",&keychain) != errSecSuccess ){
+		chain = new sslcert();
+		chain->create( NULL );
+		chain->system = true;
+		return chain;
+	}
 
 	// Search for certificates. Every CF object created or copied here is
 	// released: this runs for every TLS connection, and the matching array
@@ -657,8 +690,12 @@ static Dynamic _hx_ssl_cert_load_system(){
 	CFRelease( search );
 	CFRelease( searchList );
 	CFRelease(keychain);
-	if( chain != NULL )
-		return chain;
+	if( chain == NULL ){
+		chain = new sslcert();
+		chain->create( NULL );
+	}
+	chain->system = true;
+	return chain;
 #elif defined(HX_NX)
 	sslcert *chain = NULL;
 	if (R_SUCCEEDED(sslInitialize(3)))
@@ -727,6 +764,7 @@ static Dynamic _hx_ssl_cert_load_system(){
 #elif defined(IPHONE) || defined(APPLETV) // SystemRootCertificates.keychain doesn't exist on iOS and tvOS so i use a cool workaround
     sslcert *chain = new sslcert();
     chain->create(NULL); // creates a ssl cert with only the default ones that iOS or tvOS trust in the os
+    chain->system = true;
     return chain;
 #endif
 	return null();

@@ -1,6 +1,16 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* SSL: on iOS and tvOS a site is only accepted when the system trusts its whole certificate chain and the certificate is for that site. Before, a certificate for another site or a chain signed by an unknown authority was accepted. The intermediates the site sends are given to the system too
+* SSL: macOS asks the system when the bundled roots do not know a certificate, so certificates trusted in the Keychain work, and it still connects when the root keychain can not be opened. A custom CA store stays strict on every Apple platform
+* CPU: Cpu.setQos and Cpu.qos pick a thread priority on every platform, using quality of service classes on macOS and iOS, where setNice now works too. Cpu.performanceCoreCount and efficiencyCoreCount read the core types of Apple chips, Cpu.currentCore works there, and Cpu.setRealtime gives a thread a fixed share of each period for audio
+* Tasks: TaskPool takes a thread priority, and its workers run as user initiated work on macOS and iOS so they get the fast cores
+* GC: on macOS and iOS the collector threads run with the priority of the main thread that waits for them, and there is one per fast core, from 2 to 4, where iOS always had 2. HXCPP_GC_THREADS picks the count, up to 8
+* Memory: Memory.pressure follows the memory pressure of macOS and iOS instead of only the free memory, Memory.processLimit is how much iOS lets the app use, and canAfford and the pressure levels count from that limit. Memory.compressed is the part of the process the system compressed
+* Crash reports: on macOS and iOS the native stack starts at the instruction that crashed, also in a stack overflow, and the report has the system and device, the registers, the UUID and load address of each binary for atos, and the name and reason of an uncaught Objective-C exception
+* Files: FileWatcher gets changes from the system on macOS (FSEvents)
+* macOS and iOS: the compiler is found once instead of running xcrun for every file, and compiler launchers such as ccache work there. HXCPP_KEEP_XCRUN goes back to xcrun
+* macOS and iOS: release builds link with -dead_strip (HXCPP_APPLE_NO_DEAD_STRIP turns it off), the ThinLTO cache uses HXCPP_COMPILE_CACHE, HXCPP_DSYM keeps line tables and writes a dSYM next to macOS binaries, HXCPP_APPLE_CPU sets -mcpu on ARM64, ARM64 Macs target macOS 11, and the simulator has the same optimization options as the device
 * Floats: hxcpp.FastFloat copies, fills, scales, adds, clamps and measures 32-bit float buffers, transforms points and builds textured quads with NEON on ARM64 and SSE2 on x86, in the shared header hx/FastFloat.h
 * Memory: hxcpp.Memory.trim gives memory freed by native code back to the system (malloc_trim, M_PURGE, malloc_zone_pressure_relief or HeapCompact), and GcControl.loading calls it after collecting
 * Build: with HXCPP_JUMBO, files edited in the last builds leave their jumbo chunk and compile on their own, so editing the same class again rebuilds only that class instead of its whole chunk. They go back after HXCPP_JUMBO_HOT_BUILDS builds without changes (10 by default), at most a twentieth of the files are kept out, and HXCPP_JUMBO_HOT=0 turns it off

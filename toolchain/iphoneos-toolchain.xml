@@ -75,6 +75,8 @@
   <ext value=".o"/>
   <objdir value="obj/iphoneos${OBJGCC}${OBJDBG}${ARCH}/" />
   <flag value="-pipe" unless="HXCPP_NO_PIPE"/>
+  <flag value="-mcpu=${HXCPP_APPLE_CPU}" if="HXCPP_APPLE_CPU HXCPP_ARM64"/>
+  <flag value="-gline-tables-only" if="HXCPP_DSYM" unless="debug || HXCPP_DEBUG_LINK"/>
   <flag value="-fno-math-errno" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
   <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
   <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
@@ -84,7 +86,9 @@
 <linker id="dll" exe="g++" >
   <exe name="xcrun --sdk iphoneos${IPHONE_VER} g++" if="HXCPP_GCC" />
   <exe name="xcrun --sdk iphoneos${IPHONE_VER} clang++" />
-  <flag value="-Wl,-cache_path_lto,/tmp" if="HXCPP_OPTIMIZE_LINK_INCREMENTAL" unless="debug"/>
+  <flag value="-Wl,-cache_path_lto,${HXCPP_COMPILE_CACHE}/thinlto" if="HXCPP_LTO_THIN HXCPP_COMPILE_CACHE" unless="debug"/>
+  <flag value="-Wl,-cache_path_lto,/tmp" if="HXCPP_LTO_THIN" unless="debug || HXCPP_COMPILE_CACHE"/>
+  <flag value="-Wl,-dead_strip" unless="debug || HXCPP_APPLE_NO_DEAD_STRIP"/>
   <flag value="-dynamiclib"/>
   <flag value="-arch"/>
   <flag value="armv6" if="HXCPP_ARMV6" />

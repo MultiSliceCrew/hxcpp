@@ -21,11 +21,183 @@ typedef FileChange =
 
 /**
    Watches a folder for added, changed and removed files without blocking.
-   Linux and Android get changes from the system (inotify) as they happen; other platforms compare
-   the folder every `pollInterval` seconds. Call `poll` every frame or on a timer.
+   Linux and Android (inotify) and macOS (FSEvents) get changes from the system as they happen; other platforms
+   compare the folder every `pollInterval` seconds. Call `poll` every frame or on a timer.
 **/
 #if cpp
 @:cppFileCode('
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(__APPLE__) && TARGET_OS_OSX
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <stdint.h>
+#include <stdlib.h>
+
+typedef void (*hx_fse_callback)(const void *, void *, size_t, void *, const uint32_t *, const uint64_t *);
+
+struct hx_fse_context
+{
+   long version;
+   void *info;
+   const void *retain;
+   const void *release;
+   const void *describe;
+};
+
+struct hx_fse_calls
+{
+   void *(*create)(const void *, hx_fse_callback, hx_fse_context *, const void *, uint64_t, double, uint32_t);
+   void (*setQueue)(void *, dispatch_queue_t);
+   unsigned char (*start)(void *);
+   void (*stop)(void *);
+   void (*invalidate)(void *);
+   void (*release)(void *);
+   const void *(*text)(const void *, const char *, uint32_t);
+   const void *(*array)(const void *, const void **, long, const void *);
+   const void *arrayCallbacks;
+   void (*releaseObject)(const void *);
+   bool ready;
+};
+
+static const hx_fse_calls &hx_fse()
+{
+   static hx_fse_calls calls = { 0 };
+   static bool loaded = false;
+   if (loaded) return calls;
+   loaded = true;
+   void *lib = dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
+   if (!lib) return calls;
+   *(void **)&calls.create = dlsym(lib, "FSEventStreamCreate");
+   *(void **)&calls.setQueue = dlsym(lib, "FSEventStreamSetDispatchQueue");
+   *(void **)&calls.start = dlsym(lib, "FSEventStreamStart");
+   *(void **)&calls.stop = dlsym(lib, "FSEventStreamStop");
+   *(void **)&calls.invalidate = dlsym(lib, "FSEventStreamInvalidate");
+   *(void **)&calls.release = dlsym(lib, "FSEventStreamRelease");
+   *(void **)&calls.text = dlsym(lib, "CFStringCreateWithCString");
+   *(void **)&calls.array = dlsym(lib, "CFArrayCreate");
+   calls.arrayCallbacks = dlsym(lib, "kCFTypeArrayCallBacks");
+   *(void **)&calls.releaseObject = dlsym(lib, "CFRelease");
+   calls.ready = calls.create && calls.setQueue && calls.start && calls.stop && calls.invalidate && calls.release && calls.text && calls.array && calls.arrayCallbacks && calls.releaseObject;
+   return calls;
+}
+
+struct hx_watch_stream
+{
+   std::mutex lock;
+   std::vector<std::string> changes;
+   std::string root;
+   std::string pending;
+   void *stream;
+   dispatch_queue_t queue;
+   bool lost;
+};
+
+static void hx_watch_event(const void *, void *info, size_t count, void *paths, const uint32_t *flags, const uint64_t *)
+{
+   hx_watch_stream *watch = (hx_watch_stream *)info;
+   char **list = (char **)paths;
+   std::lock_guard<std::mutex> guard(watch->lock);
+   for (size_t i = 0; i < count; i++)
+   {
+      if (flags[i] & (0x1 | 0x2 | 0x4 | 0x20))
+      {
+         watch->lost = true;
+         continue;
+      }
+      std::string path(list[i]);
+      if (path.size() <= watch->root.size() || path.compare(0, watch->root.size(), watch->root) != 0) continue;
+      std::string entry((flags[i] & 0x20000) ? "d" : "f");
+      entry += path.substr(watch->root.size() + 1);
+      if (watch->changes.empty() || watch->changes.back() != entry) watch->changes.push_back(entry);
+      if (watch->changes.size() > 65536)
+      {
+         watch->changes.clear();
+         watch->lost = true;
+      }
+   }
+}
+
+static void *hx_watch_open(const char *path, double latency)
+{
+   const hx_fse_calls &calls = hx_fse();
+   if (!calls.ready) return NULL;
+   char *resolved = realpath(path, NULL);
+   if (!resolved) return NULL;
+   hx_watch_stream *watch = new hx_watch_stream();
+   watch->root = resolved;
+   watch->stream = NULL;
+   watch->queue = NULL;
+   watch->lost = false;
+   free(resolved);
+   const void *text = calls.text(NULL, watch->root.c_str(), 0x08000100);
+   if (text)
+   {
+      const void *folders = calls.array(NULL, &text, 1, calls.arrayCallbacks);
+      hx_fse_context context = { 0, watch, NULL, NULL, NULL };
+      if (folders)
+      {
+         watch->stream = calls.create(NULL, hx_watch_event, &context, folders, 0xFFFFFFFFFFFFFFFFULL, latency, 0x2 | 0x4 | 0x10);
+         calls.releaseObject(folders);
+      }
+      calls.releaseObject(text);
+   }
+   if (watch->stream)
+   {
+      watch->queue = dispatch_queue_create("hxcpp.FileWatcher", NULL);
+      calls.setQueue(watch->stream, watch->queue);
+      if (calls.start(watch->stream)) return watch;
+      calls.invalidate(watch->stream);
+      calls.release(watch->stream);
+      dispatch_release(watch->queue);
+   }
+   delete watch;
+   return NULL;
+}
+
+static const char *hx_watch_next(void *handle)
+{
+   hx_watch_stream *watch = (hx_watch_stream *)handle;
+   std::lock_guard<std::mutex> guard(watch->lock);
+   if (watch->lost)
+   {
+      watch->lost = false;
+      watch->changes.clear();
+      return "*";
+   }
+   if (watch->changes.empty()) return NULL;
+   watch->pending.clear();
+   for (size_t i = 0; i < watch->changes.size(); i++)
+   {
+      if (i > 0) watch->pending.push_back(10);
+      watch->pending += watch->changes[i];
+   }
+   watch->changes.clear();
+   return watch->pending.c_str();
+}
+
+static void hx_watch_stop_nothing(void *) {}
+
+static void hx_watch_stop(void *handle)
+{
+   hx_watch_stream *watch = (hx_watch_stream *)handle;
+   const hx_fse_calls &calls = hx_fse();
+   calls.stop(watch->stream);
+   calls.invalidate(watch->stream);
+   dispatch_sync_f(watch->queue, NULL, hx_watch_stop_nothing);
+   calls.release(watch->stream);
+   dispatch_release(watch->queue);
+   delete watch;
+}
+#else
+static void *hx_watch_open(const char *, double) { return NULL; }
+static const char *hx_watch_next(void *) { return NULL; }
+static void hx_watch_stop(void *) {}
+#endif
 #if defined(__linux__) || defined(__ANDROID__)
 #include <sys/inotify.h>
 #include <unistd.h>
@@ -85,6 +257,9 @@ class FileWatcher
    var buffer:Null<Bytes> = null;
    var snapshot:Map<String, String> = [];
    var nextScan:Float = 0;
+   #if cpp
+   var stream:cpp.RawPointer<cpp.Void> = null;
+   #end
 
    public function new(root:String, recursive:Bool = true)
    {
@@ -99,6 +274,8 @@ class FileWatcher
          addFolder('');
          return;
       }
+      stream = untyped __cpp__('hx_watch_open({0}.utf8_str(), 0.05)', this.root);
+      native = stream != null;
       #end
       #if sys
       snapshot = scan();
@@ -112,7 +289,8 @@ class FileWatcher
    public function poll():Array<FileChange>
    {
       final changes:Map<String, FileChangeKind> = [];
-      if (native) readNative(changes);
+      if (streaming()) readStream(changes);
+      else if (native) readNative(changes);
       else
          compare(changes);
       return [
@@ -128,11 +306,103 @@ class FileWatcher
    {
       #if cpp
       if (fd >= 0) untyped __cpp__('hx_watch_close({0})', fd);
+      if (stream != null) untyped __cpp__('hx_watch_stop({0})', stream);
+      stream = null;
       #end
       fd = -1;
       native = false;
       folders.clear();
       snapshot.clear();
+   }
+
+   function streaming():Bool
+   {
+      #if cpp
+      return stream != null;
+      #else
+      return false;
+      #end
+   }
+
+   function readStream(changes:Map<String, FileChangeKind>):Void
+   {
+      #if cpp
+      final text:String = untyped __cpp__('::String::create(hx_watch_next({0}))', stream);
+      if (text != null && text.length > 0) applyStream(text, changes);
+      #end
+   }
+
+   function applyStream(text:String, changes:Map<String, FileChangeKind>):Void
+   {
+      if (text == '*')
+      {
+         nextScan = 0;
+         compare(changes);
+         return;
+      }
+      for (line in text.split('\n'))
+      {
+         if (line.length < 2) continue;
+         final path:String = line.substr(1);
+         if (!recursive && path.indexOf('/') >= 0) continue;
+         if (line.charAt(0) == 'd') checkFolder(path, changes);
+         else
+            checkFile(path, changes, true);
+      }
+   }
+
+   function stampOf(path:String):Null<String>
+   {
+      #if sys
+      try
+      {
+         final target:String = full(path);
+         if (!sys.FileSystem.exists(target) || sys.FileSystem.isDirectory(target)) return null;
+         final stat = sys.FileSystem.stat(target);
+         return stat.mtime.getTime() + ':' + stat.size;
+      }
+      catch (_:Dynamic) {}
+      #end
+      return null;
+   }
+
+   function checkFile(path:String, changes:Map<String, FileChangeKind>, touched:Bool = false):Void
+   {
+      final known:Bool = snapshot.exists(path);
+      final stamp:Null<String> = stampOf(path);
+      if (stamp == null)
+      {
+         if (!known) return;
+         snapshot.remove(path);
+         mark(changes, path, Removed);
+         return;
+      }
+      if (known && !touched && snapshot.get(path) == stamp) return;
+      snapshot.set(path, stamp);
+      mark(changes, path, known ? Changed : Added);
+   }
+
+   function checkFolder(path:String, changes:Map<String, FileChangeKind>):Void
+   {
+      #if sys
+      final prefix:String = path + '/';
+      for (name in [for (key in snapshot.keys()) if (StringTools.startsWith(key, prefix)) key])
+         checkFile(name, changes);
+      if (!recursive) return;
+      final pending:Array<String> = [path];
+      while (pending.length > 0)
+      {
+         final folder:String = pending.pop();
+         final names:Array<String> = try sys.FileSystem.readDirectory(full(folder)) catch (_:Dynamic) [];
+         for (name in names)
+         {
+            final child:String = join(folder, name);
+            if (try sys.FileSystem.isDirectory(full(child)) catch (_:Dynamic) false) pending.push(child);
+            else
+               checkFile(child, changes);
+         }
+      }
+      #end
    }
 
    function ignored(path:String):Bool

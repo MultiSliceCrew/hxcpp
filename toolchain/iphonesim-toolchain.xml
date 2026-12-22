@@ -12,6 +12,8 @@
 <set name="OBJGCC" value="-gcc" if="HXCPP_GCC" />
 <set name="OBJDBG" value="-dbg" if="debug" />
 
+<set name="HXCPP_LTO_THIN" value="1" if="HXCPP_OPTIMIZE_LINK_INCREMENTAL"/>
+
 <compiler id="iPhoneSim" exe="g++" if="iphonesim">
   <exe name="xcrun --sdk iphonesimulator${IPHONE_VER} g++" if="HXCPP_GCC" />
   <exe name="xcrun --sdk iphonesimulator${IPHONE_VER} clang++" />
@@ -22,7 +24,8 @@
   <pchflag value="c++-header" />
 
   <flag value="-g" if="HXCPP_DEBUG_LINK"/>
-  <flag value="-O2" unless="debug"/>
+  <flag value="-O2" unless="debug || HXCPP_OPTIMIZE_SPEED"/>
+  <flag value="-O3" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
   <flag value="-fmessage-length=0"/>
   <flag value="-pipe"/>
   <flag value="-Wno-trigraphs"/>
@@ -61,6 +64,8 @@
   <flag value="-Wno-unused-value" />
   <flag value="-Wno-bool-conversion" unless="HXCPP_GCC"/>
   <include name="toolchain/common-defines.xml" />
+  <flag value="-flto" if="HXCPP_OPTIMIZE_LINK" unless="debug || HXCPP_LTO_THIN"/>
+  <flag value="-flto=thin" if="HXCPP_LTO_THIN" unless="debug"/>
   <flag value="-DHXCPP_BIG_ENDIAN" if="HXCPP_BIG_ENDIAN"/>
   <flag value="-I${HXCPP}/include"/>
   <!-- Removed for iOS 8 (no need) -->
@@ -75,6 +80,8 @@
   <ext value=".o"/>
   <objdir value="obj/iphonesim${OBJGCC}${OBJDBG}/" />
   <flag value="-pipe" unless="HXCPP_NO_PIPE"/>
+  <flag value="-mcpu=${HXCPP_APPLE_CPU}" if="HXCPP_APPLE_CPU HXCPP_ARM64"/>
+  <flag value="-gline-tables-only" if="HXCPP_DSYM" unless="debug || HXCPP_DEBUG_LINK"/>
   <flag value="-fno-math-errno" if="HXCPP_OPTIMIZE_SPEED" unless="debug"/>
   <flag value="-fprofile-generate" if="HXCPP_PGO_GENERATE" unless="debug"/>
   <flag value="-fprofile-use=${HXCPP_PGO_USE}" if="HXCPP_PGO_USE" unless="debug || HXCPP_PGO_GENERATE"/>
@@ -84,6 +91,9 @@
 <linker id="dll" exe="g++" >
   <exe name="xcrun --sdk iphonesimulator${IPHONE_VER} g++" if="HXCPP_GCC" />
   <exe name="xcrun --sdk iphonesimulator${IPHONE_VER} clang++" />
+  <flag value="-Wl,-cache_path_lto,${HXCPP_COMPILE_CACHE}/thinlto" if="HXCPP_LTO_THIN HXCPP_COMPILE_CACHE" unless="debug"/>
+  <flag value="-Wl,-cache_path_lto,/tmp" if="HXCPP_LTO_THIN" unless="debug || HXCPP_COMPILE_CACHE"/>
+  <flag value="-Wl,-dead_strip" unless="debug || HXCPP_APPLE_NO_DEAD_STRIP"/>
   <flag value="-dynamiclib"/>
   <flag value="-arch"/>
   <flag value="i386" unless="HXCPP_M64 || HXCPP_ARM64"/>

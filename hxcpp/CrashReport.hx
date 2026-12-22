@@ -20,11 +20,23 @@ package hxcpp;
 #include <execinfo.h>
 #define HXCPP_CRASH_EXECINFO 1
 #endif
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <mach/mach.h>
+#include <mach-o/loader.h>
+#include <sys/sysctl.h>
+#include <sys/ucontext.h>
+#include <pthread.h>
+#else
+#include <sys/utsname.h>
+#endif
 #endif
 
 static char hxcpp_crash_dir[1024] = {0};
 static char hxcpp_crash_app[256] = {0};
 static char hxcpp_crash_info[8192] = {0};
+static char hxcpp_crash_system[512] = {0};
+static char hxcpp_crash_detail[1024] = {0};
 static std::atomic<int> hxcpp_crash_busy(0);
 static bool hxcpp_crash_installed = false;
 
@@ -140,11 +152,23 @@ static hxcpp_crash_file hxcpp_crash_open(const char* reason)
       hxcpp_crash_write(file, hxcpp_crash_app);
       hxcpp_crash_write(file, "\\n");
    }
+   if (hxcpp_crash_system[0] != 0)
+   {
+      hxcpp_crash_write(file, "System: ");
+      hxcpp_crash_write(file, hxcpp_crash_system);
+      hxcpp_crash_write(file, "\\n");
+   }
    hxcpp_crash_write(file, "Time: ");
    hxcpp_crash_write_number(file, (long long)time(NULL), 10, 0);
    hxcpp_crash_write(file, "\\nReason: ");
    hxcpp_crash_write(file, reason);
    hxcpp_crash_write(file, "\\n");
+   if (hxcpp_crash_detail[0] != 0)
+   {
+      hxcpp_crash_write(file, "Detail: ");
+      hxcpp_crash_write(file, hxcpp_crash_detail);
+      hxcpp_crash_write(file, "\\n");
+   }
    return file;
 }
 
@@ -279,9 +303,236 @@ static _Unwind_Reason_Code hxcpp_crash_unwind_step(struct _Unwind_Context* conte
 }
 #endif
 
+static void hxcpp_crash_append(char* target, size_t capacity, const char* text)
+{
+   if (text == NULL) return;
+   size_t length = strlen(target);
+   while (*text != 0 && length + 1 < capacity) target[length++] = *text++;
+   target[length] = 0;
+}
+
+#if defined(__APPLE__)
+static bool hxcpp_crash_read(size_t address, void* target, size_t size)
+{
+   vm_size_t copied = 0;
+   return vm_read_overwrite(mach_task_self(), (vm_address_t)address, (vm_size_t)size, (vm_address_t)target, &copied) == KERN_SUCCESS && copied == size;
+}
+
+static size_t hxcpp_crash_clean(size_t address)
+{
+#if defined(__arm64__)
+   return address & 0x00007fffffffffffULL;
+#else
+   return address;
+#endif
+}
+
+static int hxcpp_crash_walk(void* context, void** frames, int capacity)
+{
+   ucontext_t* state = (ucontext_t*)context;
+   if (state == NULL || state->uc_mcontext == NULL) return 0;
+   size_t pc = 0, fp = 0, lr = 0;
+#if defined(__arm64__)
+   pc = (size_t)arm_thread_state64_get_pc(state->uc_mcontext->__ss);
+   fp = (size_t)arm_thread_state64_get_fp(state->uc_mcontext->__ss);
+   lr = (size_t)arm_thread_state64_get_lr(state->uc_mcontext->__ss);
+#elif defined(__x86_64__)
+   pc = (size_t)state->uc_mcontext->__ss.__rip;
+   fp = (size_t)state->uc_mcontext->__ss.__rbp;
+#else
+   return 0;
+#endif
+   int count = 0;
+   pc = hxcpp_crash_clean(pc);
+   lr = hxcpp_crash_clean(lr);
+   if (pc != 0) frames[count++] = (void*)pc;
+   size_t link[2] = { 0, 0 };
+   bool first = true;
+   while (count < capacity && fp != 0 && (fp & (sizeof(void*) - 1)) == 0 && hxcpp_crash_read(fp, link, sizeof(link)))
+   {
+      size_t address = hxcpp_crash_clean(link[1]);
+      if (first && lr != 0 && lr != address && count < capacity) frames[count++] = (void*)lr;
+      first = false;
+      if (address == 0) break;
+      if (count < capacity) frames[count++] = (void*)address;
+      if (link[0] <= fp) break;
+      fp = link[0];
+   }
+   if (first && lr != 0 && count < capacity) frames[count++] = (void*)lr;
+   return count;
+}
+
+static void hxcpp_crash_write_registers(int file, void* context)
+{
+   ucontext_t* state = (ucontext_t*)context;
+   if (state == NULL || state->uc_mcontext == NULL) return;
+   hxcpp_crash_write(file, "\\nRegisters:\\n");
+#if defined(__arm64__)
+   for (int i = 0; i < 29; i++)
+   {
+      hxcpp_crash_write(file, i % 4 == 0 ? "  x" : " x");
+      hxcpp_crash_write_number(file, i, 10, 0);
+      hxcpp_crash_write(file, "=0x");
+      hxcpp_crash_write_number(file, (long long)state->uc_mcontext->__ss.__x[i], 16, 0);
+      if (i % 4 == 3) hxcpp_crash_write(file, "\\n");
+   }
+   hxcpp_crash_write(file, " sp=0x");
+   hxcpp_crash_write_number(file, (long long)arm_thread_state64_get_sp(state->uc_mcontext->__ss), 16, 0);
+   hxcpp_crash_write(file, " far=0x");
+   hxcpp_crash_write_number(file, (long long)state->uc_mcontext->__es.__far, 16, 0);
+   hxcpp_crash_write(file, " esr=0x");
+   hxcpp_crash_write_number(file, (long long)state->uc_mcontext->__es.__esr, 16, 0);
+#elif defined(__x86_64__)
+   const char* names[] = { "rax", "rbx", "rcx", "rdx", "rdi", "rsi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
+   const unsigned long long* values = (const unsigned long long*)&state->uc_mcontext->__ss;
+   for (int i = 0; i < 16; i++)
+   {
+      hxcpp_crash_write(file, i % 4 == 0 ? "  " : " ");
+      hxcpp_crash_write(file, names[i]);
+      hxcpp_crash_write(file, "=0x");
+      hxcpp_crash_write_number(file, (long long)values[i], 16, 0);
+      if (i % 4 == 3 && i < 15) hxcpp_crash_write(file, "\\n");
+   }
+#endif
+   hxcpp_crash_write(file, "\\n");
+}
+
+static void hxcpp_crash_write_uuid(int file, const void* base)
+{
+   struct mach_header_64 header;
+   if (!hxcpp_crash_read((size_t)base, &header, sizeof(header)) || header.magic != MH_MAGIC_64) return;
+   size_t position = (size_t)base + sizeof(header);
+   for (uint32_t i = 0; i < header.ncmds && i < 512; i++)
+   {
+      struct load_command command;
+      if (!hxcpp_crash_read(position, &command, sizeof(command)) || command.cmdsize < sizeof(command)) return;
+      if (command.cmd == LC_UUID)
+      {
+         struct uuid_command uuid;
+         if (!hxcpp_crash_read(position, &uuid, sizeof(uuid))) return;
+         for (int j = 0; j < 16; j++)
+         {
+            if (j == 4 || j == 6 || j == 8 || j == 10) hxcpp_crash_write(file, "-");
+            hxcpp_crash_write_number(file, uuid.uuid[j], 16, 2);
+         }
+         return;
+      }
+      position += command.cmdsize;
+   }
+}
+
+static void hxcpp_crash_write_images(int file, void** frames, int count)
+{
+   const void* seen[32];
+   int images = 0;
+   hxcpp_crash_write(file, "\\nBinary images:\\n");
+   for (int i = 0; i < count && images < 32; i++)
+   {
+      Dl_info info;
+      if (dladdr(frames[i], &info) == 0 || info.dli_fbase == NULL) continue;
+      bool known = false;
+      for (int j = 0; j < images; j++) known = known || seen[j] == info.dli_fbase;
+      if (known) continue;
+      seen[images++] = info.dli_fbase;
+      const char* module = info.dli_fname != NULL ? strrchr(info.dli_fname, 47) : NULL;
+      hxcpp_crash_write(file, "  0x");
+      hxcpp_crash_write_number(file, (long long)(size_t)info.dli_fbase, 16, 0);
+      hxcpp_crash_write(file, " ");
+      hxcpp_crash_write(file, module != NULL ? module + 1 : (info.dli_fname != NULL ? info.dli_fname : "?"));
+      hxcpp_crash_write(file, " <");
+      hxcpp_crash_write_uuid(file, info.dli_fbase);
+      hxcpp_crash_write(file, ">\\n");
+   }
+}
+
+static void hxcpp_crash_append_sysctl(const char* name)
+{
+   char value[128] = {0};
+   size_t size = sizeof(value) - 1;
+   if (sysctlbyname(name, value, &size, NULL, 0) != 0) return;
+   hxcpp_crash_append(hxcpp_crash_system, sizeof(hxcpp_crash_system), value);
+}
+
+typedef void* (*hxcpp_crash_objc_send)(void*, void*);
+typedef void (*hxcpp_crash_objc_handler)(void*);
+static hxcpp_crash_objc_handler hxcpp_crash_objc_previous = NULL;
+
+static void hxcpp_crash_append_objc(void* object, const char* property)
+{
+   static hxcpp_crash_objc_send send = (hxcpp_crash_objc_send)dlsym(RTLD_DEFAULT, "objc_msgSend");
+   static void* (*selector)(const char*) = (void* (*)(const char*))dlsym(RTLD_DEFAULT, "sel_registerName");
+   if (send == NULL || selector == NULL || object == NULL) return;
+   void* text = send(object, selector(property));
+   if (text == NULL) return;
+   hxcpp_crash_append(hxcpp_crash_detail, sizeof(hxcpp_crash_detail), (const char*)send(text, selector("UTF8String")));
+}
+
+static void hxcpp_crash_objc_exception(void* exception)
+{
+   hxcpp_crash_detail[0] = 0;
+   hxcpp_crash_append_objc(exception, "name");
+   hxcpp_crash_append(hxcpp_crash_detail, sizeof(hxcpp_crash_detail), ": ");
+   hxcpp_crash_append_objc(exception, "reason");
+   for (char* at = hxcpp_crash_detail; *at != 0; at++)
+      if (*at == 10 || *at == 13) *at = 32;
+   if (hxcpp_crash_objc_previous != NULL) hxcpp_crash_objc_previous(exception);
+}
+
+static void hxcpp_crash_install_objc()
+{
+   typedef void (*setter)(hxcpp_crash_objc_handler);
+   typedef hxcpp_crash_objc_handler (*getter)();
+   setter set = (setter)dlsym(RTLD_DEFAULT, "NSSetUncaughtExceptionHandler");
+   getter get = (getter)dlsym(RTLD_DEFAULT, "NSGetUncaughtExceptionHandler");
+   if (set == NULL) return;
+   if (get != NULL) hxcpp_crash_objc_previous = get();
+   set(hxcpp_crash_objc_exception);
+}
+#endif
+
+static void hxcpp_crash_describe_system()
+{
+   hxcpp_crash_system[0] = 0;
+   const size_t capacity = sizeof(hxcpp_crash_system);
+#if defined(__APPLE__)
+#if TARGET_OS_OSX
+   hxcpp_crash_append(hxcpp_crash_system, capacity, "macOS ");
+#elif TARGET_OS_TV
+   hxcpp_crash_append(hxcpp_crash_system, capacity, "tvOS ");
+#else
+   hxcpp_crash_append(hxcpp_crash_system, capacity, "iOS ");
+#endif
+   hxcpp_crash_append_sysctl("kern.osproductversion");
+   hxcpp_crash_append(hxcpp_crash_system, capacity, " (");
+   hxcpp_crash_append_sysctl("kern.osversion");
+   hxcpp_crash_append(hxcpp_crash_system, capacity, "), ");
+#if TARGET_OS_OSX
+   hxcpp_crash_append_sysctl("hw.model");
+   hxcpp_crash_append(hxcpp_crash_system, capacity, ", ");
+   hxcpp_crash_append_sysctl("machdep.cpu.brand_string");
+#else
+   hxcpp_crash_append_sysctl("hw.machine");
+#endif
+#else
+   struct utsname name;
+   if (uname(&name) != 0) return;
+   hxcpp_crash_append(hxcpp_crash_system, capacity, name.sysname);
+   hxcpp_crash_append(hxcpp_crash_system, capacity, " ");
+   hxcpp_crash_append(hxcpp_crash_system, capacity, name.release);
+#endif
+#if defined(__arm64__) || defined(__aarch64__)
+   hxcpp_crash_append(hxcpp_crash_system, capacity, ", arm64");
+#elif defined(__x86_64__)
+   hxcpp_crash_append(hxcpp_crash_system, capacity, ", x86_64");
+#elif defined(__arm__)
+   hxcpp_crash_append(hxcpp_crash_system, capacity, ", armv7");
+#elif defined(__i386__)
+   hxcpp_crash_append(hxcpp_crash_system, capacity, ", x86");
+#endif
+}
+
 static void hxcpp_crash_signal(int signal, siginfo_t* info, void* context)
 {
-   (void)context;
    if (hxcpp_crash_busy.exchange(1) == 0)
    {
       int file = hxcpp_crash_open(hxcpp_crash_signal_name(signal));
@@ -301,10 +552,21 @@ static void hxcpp_crash_signal(int signal, siginfo_t* info, void* context)
          hxcpp_crash_unwind state = { frames, 0, 64 };
          _Unwind_Backtrace(hxcpp_crash_unwind_step, &state);
          count = state.count;
+#elif defined(__APPLE__)
+         count = hxcpp_crash_walk(context, frames, 64);
+         if (count < 2)
+         {
+            int extra = backtrace(frames + count, 64 - count);
+            if (extra > 0) count += extra;
+         }
 #elif defined(HXCPP_CRASH_EXECINFO)
          count = backtrace(frames, 64);
 #endif
          for (int i = 0; i < count; i++) hxcpp_crash_write_frame(file, frames[i]);
+#if defined(__APPLE__)
+         hxcpp_crash_write_registers(file, context);
+         hxcpp_crash_write_images(file, frames, count);
+#endif
          hxcpp_crash_close(file);
       }
    }
@@ -336,6 +598,10 @@ static bool hxcpp_crash_install(const char* directory, const char* app)
 #if defined(HXCPP_CRASH_EXECINFO)
    void* warm[2];
    backtrace(warm, 2);
+#endif
+   hxcpp_crash_describe_system();
+#if defined(__APPLE__)
+   hxcpp_crash_install_objc();
 #endif
    const size_t size = 65536;
    hxcpp_crash_stack = (char*)malloc(size);

@@ -1,5 +1,14 @@
 package hxcpp;
 
+enum abstract ThreadQos(Int) to Int
+{
+   var UserInteractive = 4;
+   var UserInitiated = 3;
+   var Normal = 2;
+   var Utility = 1;
+   var Background = 0;
+}
+
 #if cpp
 @:cppFileCode('
 #if defined(_WIN32)
@@ -7,8 +16,12 @@ package hxcpp;
 #elif defined(__APPLE__)
 #include <pthread.h>
 #include <sys/sysctl.h>
+#include <sys/qos.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach/thread_act.h>
+#include <mach/thread_policy.h>
+#include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 #else
@@ -46,9 +59,44 @@ static int hxcpp_cpu_online()
 #endif
 }
 
+#if defined(__APPLE__)
+static int hxcpp_cpu_sysctl(const char *name)
+{
+   int value = 0;
+   size_t size = sizeof(value);
+   if (sysctlbyname(name, &value, &size, NULL, 0) != 0) return 0;
+   return value;
+}
+#endif
+
+static int hxcpp_cpu_level_count(int level)
+{
+#if defined(__APPLE__)
+   static int levels = -1;
+   if (levels < 0) levels = hxcpp_cpu_sysctl("hw.nperflevels");
+   if (levels < 2) return level == 0 ? hxcpp_cpu_count() : 0;
+   if (level == 0) return hxcpp_cpu_sysctl("hw.perflevel0.logicalcpu");
+   int total = 0;
+   char name[40];
+   for (int i = 1; i < levels && i < 8; i++)
+   {
+      snprintf(name, sizeof(name), "hw.perflevel%d.logicalcpu", i);
+      total += hxcpp_cpu_sysctl(name);
+   }
+   return total;
+#else
+   return -1;
+#endif
+}
+
 static int hxcpp_cpu_max_freq(int core)
 {
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(__APPLE__)
+   long long value = 0;
+   size_t size = sizeof(value);
+   if (sysctlbyname("hw.cpufrequency_max", &value, &size, NULL, 0) != 0) return 0;
+   return (int)(value / 1000);
+#elif defined(_WIN32)
    return 0;
 #else
    char path[128];
@@ -105,6 +153,11 @@ static int hxcpp_cpu_current()
 #if defined(_WIN32)
    return (int)GetCurrentProcessorNumber();
 #elif defined(__APPLE__)
+   if (__builtin_available(macOS 11.0, iOS 14.2, tvOS 14.2, watchOS 7.1, *))
+   {
+      size_t core = 0;
+      if (pthread_cpu_number_np(&core) == 0) return (int)core;
+   }
    return -1;
 #else
    return sched_getcpu();
@@ -166,13 +219,68 @@ static bool hxcpp_cpu_set_name(const char *name)
 #endif
 }
 
+static bool hxcpp_cpu_set_qos(int level, int relative)
+{
+#if defined(__APPLE__)
+   qos_class_t value = level >= 4 ? QOS_CLASS_USER_INTERACTIVE : level == 3 ? QOS_CLASS_USER_INITIATED : level == 2 ? QOS_CLASS_DEFAULT : level == 1 ? QOS_CLASS_UTILITY : QOS_CLASS_BACKGROUND;
+   if (relative > 0) relative = 0;
+   if (relative < QOS_MIN_RELATIVE_PRIORITY) relative = QOS_MIN_RELATIVE_PRIORITY;
+   return pthread_set_qos_class_self_np(value, relative) == 0;
+#elif defined(_WIN32)
+   int priority = level >= 4 ? THREAD_PRIORITY_HIGHEST : level == 3 ? THREAD_PRIORITY_ABOVE_NORMAL : level == 2 ? THREAD_PRIORITY_NORMAL : level == 1 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_LOWEST;
+   return SetThreadPriority(GetCurrentThread(), priority) != 0;
+#else
+   int value = level >= 4 ? -10 : level == 3 ? -4 : level == 2 ? 0 : level == 1 ? 5 : 15;
+   return setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), value) == 0;
+#endif
+}
+
+static int hxcpp_cpu_get_qos()
+{
+#if defined(__APPLE__)
+   qos_class_t value = qos_class_self();
+   return value >= QOS_CLASS_USER_INTERACTIVE ? 4 : value >= QOS_CLASS_USER_INITIATED ? 3 : value >= QOS_CLASS_DEFAULT ? 2 : value >= QOS_CLASS_UTILITY ? 1 : value >= QOS_CLASS_BACKGROUND ? 0 : 2;
+#elif defined(_WIN32)
+   int value = GetThreadPriority(GetCurrentThread());
+   return value >= THREAD_PRIORITY_HIGHEST ? 4 : value >= THREAD_PRIORITY_ABOVE_NORMAL ? 3 : value >= THREAD_PRIORITY_NORMAL ? 2 : value >= THREAD_PRIORITY_BELOW_NORMAL ? 1 : 0;
+#else
+   int value = getpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid));
+   return value <= -10 ? 4 : value < 0 ? 3 : value == 0 ? 2 : value < 15 ? 1 : 0;
+#endif
+}
+
+static bool hxcpp_cpu_set_realtime(double period, double computation, double limit)
+{
+#if defined(__APPLE__)
+   mach_timebase_info_data_t base;
+   if (mach_timebase_info(&base) != KERN_SUCCESS || base.numer == 0) return false;
+   double ticks = 1000000.0 * (double)base.denom / (double)base.numer;
+   thread_port_t thread = pthread_mach_thread_np(pthread_self());
+   if (period <= 0)
+   {
+      thread_standard_policy_data_t standard;
+      standard.no_data = 0;
+      return thread_policy_set(thread, THREAD_STANDARD_POLICY, (thread_policy_t)&standard, THREAD_STANDARD_POLICY_COUNT) == KERN_SUCCESS;
+   }
+   if (computation <= 0 || limit < computation) return false;
+   thread_time_constraint_policy_data_t policy;
+   policy.period = (uint32_t)(period * ticks);
+   policy.computation = (uint32_t)(computation * ticks);
+   policy.constraint = (uint32_t)(limit * ticks);
+   policy.preemptible = 1;
+   return thread_policy_set(thread, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&policy, THREAD_TIME_CONSTRAINT_POLICY_COUNT) == KERN_SUCCESS;
+#else
+   return false;
+#endif
+}
+
 static bool hxcpp_cpu_set_nice(int value)
 {
 #if defined(_WIN32)
    int priority = value <= -10 ? THREAD_PRIORITY_HIGHEST : value < 0 ? THREAD_PRIORITY_ABOVE_NORMAL : value == 0 ? THREAD_PRIORITY_NORMAL : value < 10 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_LOWEST;
    return SetThreadPriority(GetCurrentThread(), priority) != 0;
 #elif defined(__APPLE__)
-   return false;
+   return hxcpp_cpu_set_qos(value <= -10 ? 4 : value < 0 ? 3 : value == 0 ? 2 : value < 15 ? 1 : 0, 0);
 #else
    return setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), value) == 0;
 #endif
@@ -180,8 +288,11 @@ static bool hxcpp_cpu_set_nice(int value)
 
 static int hxcpp_cpu_get_nice()
 {
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32)
    return 0;
+#elif defined(__APPLE__)
+   int level = hxcpp_cpu_get_qos();
+   return level == 4 ? -10 : level == 3 ? -4 : level == 2 ? 0 : level == 1 ? 5 : 15;
 #else
    return getpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid));
 #endif
@@ -195,6 +306,9 @@ class Cpu
    public static var threadTime(get, never):Float;
    public static var processTime(get, never):Float;
    public static var nice(get, never):Int;
+   public static var qos(get, never):ThreadQos;
+   public static var performanceCoreCount(get, never):Int;
+   public static var efficiencyCoreCount(get, never):Int;
 
    public static function maxFrequency(core:Int):Int
    {
@@ -239,6 +353,8 @@ class Cpu
 
    public static function isHeterogeneous():Bool
    {
+      var efficiency:Int = untyped __cpp__('hxcpp_cpu_level_count(1)');
+      if (efficiency >= 0) return efficiency > 0;
       var all = frequencies();
       var low = 0;
       var high = 0;
@@ -267,11 +383,14 @@ class Cpu
 
    public static function pinToFastCores():Bool
    {
-      return isHeterogeneous() && pinCurrentThread(performanceCores());
+      if (!isHeterogeneous()) return false;
+      if (untyped __cpp__('hxcpp_cpu_level_count(0) >= 0')) return setQos(UserInteractive);
+      return pinCurrentThread(performanceCores());
    }
 
    public static function unpin():Bool
    {
+      if (untyped __cpp__('hxcpp_cpu_level_count(0) >= 0')) return setQos(UserInitiated);
       return pinCurrentThread([for (core in 0...cores) core]);
    }
 
@@ -286,12 +405,54 @@ class Cpu
       return untyped __cpp__('hxcpp_cpu_set_nice({0})', value);
    }
 
+   public static function setQos(level:ThreadQos, relative:Int = 0):Bool
+   {
+      return untyped __cpp__('hxcpp_cpu_set_qos({0}, {1})', (level : Int), relative);
+   }
+
+   public static function setRealtime(periodMs:Float, workMs:Float, ?limitMs:Float):Bool
+   {
+      if (periodMs <= 0) return false;
+      var limit = periodMs;
+      if (limitMs != null) limit = limitMs;
+      return untyped __cpp__('hxcpp_cpu_set_realtime({0}, {1}, {2})', periodMs, workMs, limit);
+   }
+
+   public static function clearRealtime():Bool
+   {
+      return untyped __cpp__('hxcpp_cpu_set_realtime(0, 0, 0)');
+   }
+
    public static function report():String
    {
       var all = frequencies();
       var mhz = [for (value in all) value > 0 ? Std.string(Math.round(value / 1000)) : "?"];
-      return 'cpu: $onlineCores/$cores cores, max MHz [${mhz.join(", ")}], ' + (isHeterogeneous() ? 'fast cores ${performanceCores().join(",")}' : 'all cores alike')
+      return 'cpu: $onlineCores/$cores cores, max MHz [${mhz.join(", ")}], ' + describeCores()
          + ', on core $currentCore, nice $nice, thread ${Math.round(threadTime * 10) / 10}s, process ${Math.round(processTime * 10) / 10}s';
+   }
+
+   static function describeCores():String
+   {
+      if (!isHeterogeneous()) return 'all cores alike';
+      final fast = performanceCores();
+      return fast.length < cores ? 'fast cores ${fast.join(",")}' : '$performanceCoreCount performance and $efficiencyCoreCount efficiency cores';
+   }
+
+   static function get_performanceCoreCount():Int
+   {
+      var count:Int = untyped __cpp__('hxcpp_cpu_level_count(0)');
+      return count >= 0 ? count : performanceCores().length;
+   }
+
+   static function get_efficiencyCoreCount():Int
+   {
+      var count:Int = untyped __cpp__('hxcpp_cpu_level_count(1)');
+      return count >= 0 ? count : cores - performanceCores().length;
+   }
+
+   static function get_qos():ThreadQos
+   {
+      return cast(untyped __cpp__('hxcpp_cpu_get_qos()') : Int);
    }
 
    static function get_cores():Int
