@@ -54,9 +54,12 @@ class HXCPP_EXTERN_CLASS_ATTRIBUTES Anon_obj : public hx::Object
       return hx::Object::operator new(inSize+inExtra, true, 0);
    }
 
+   friend struct FixedOrder;
+
    struct VariantKey
    {
       int    hash;
+      int    order;
       String key;
       cpp::Variant value;
    };
@@ -76,8 +79,18 @@ public:
 
    inline Anon_obj *setFixed(int index, const String &inName, const ::cpp::Variant &inValue)
    {
+      return storeFixed(index, inName, inValue, inName.hash(), index);
+   }
+   inline Anon_obj *setFixed(int index, const String &inName, const ::cpp::Variant &inValue, unsigned int inHash, int inOrder)
+   {
+      HX_OBJ_WB_GET(this, inName.raw_ptr());
+      return storeFixed(index, inName, inValue, inHash, inOrder);
+   }
+   inline Anon_obj *storeFixed(int index, const String &inName, const ::cpp::Variant &inValue, unsigned int inHash, int inOrder)
+   {
       VariantKey *fixed = getFixed() + index;
-      fixed->hash = inName.hash();
+      fixed->hash = inHash;
+      fixed->order = inOrder;
       fixed->key = inName;
       fixed->value = inValue;
       if (inValue.type == ::cpp::Variant::typeObject) {

@@ -1,4 +1,6 @@
 #include <hxcpp.h>
+#include <algorithm>
+#include <vector>
 #undef RegisterClass
 namespace hx
 {
@@ -77,7 +79,10 @@ void Anon_obj::__Mark(hx::MarkContext *__inCtx)
    {
       VariantKey *fixed = getFixed();
       for(int i=0;i<mFixedFields;i++)
+      {
+         HX_MARK_MEMBER(fixed[i].key);
          HX_MARK_MEMBER(fixed[i].value);
+      }
    }
    HX_MARK_MEMBER(mFields);
 }
@@ -89,11 +94,16 @@ void Anon_obj::__Visit(hx::VisitContext *__inCtx)
    {
       VariantKey *fixed = getFixed();
       for(int i=0;i<mFixedFields;i++)
+      {
+         HX_VISIT_MEMBER(fixed[i].key);
          HX_VISIT_MEMBER(fixed[i].value);
+      }
    }
    HX_VISIT_MEMBER(mFields);
 }
 #endif
+
+enum { maxPointerScan = 8 };
 
 inline int Anon_obj::findFixed(const ::String &inKey, bool inSkip5)
 {
@@ -101,7 +111,7 @@ inline int Anon_obj::findFixed(const ::String &inKey, bool inSkip5)
       return -1;
    VariantKey *fixed = getFixed();
 
-   if (!inSkip5)
+   if (!inSkip5 && mFixedFields<=maxPointerScan)
       if (inKey.__s[HX_GC_CONST_ALLOC_MARK_OFFSET]  & HX_GC_CONST_ALLOC_MARK_BIT)
       {
          for(int i=0;i<mFixedFields;i++)
@@ -147,11 +157,12 @@ inline int Anon_obj::findFixed(const ::String &inKey, bool inSkip5)
       while(max>min+1)
       {
          int mid = (max+min)>>1;
-         if (fixed[mid].hash <= sought)
+         if (fixed[mid].hash < sought)
             min = mid;
          else
             max = mid;
       }
+      min = max;
    }
 
    while(fixed[min].hash==sought)
@@ -177,7 +188,7 @@ hx::Val Anon_obj::__Field(const String &inName, hx::PropertyAccess inCallProp)
    if (mFixedFields>0)
    {
       VariantKey *fixed = getFixed();
-      if (inName.__s[HX_GC_CONST_ALLOC_MARK_OFFSET]  & HX_GC_CONST_ALLOC_MARK_BIT)
+      if (mFixedFields<=maxPointerScan && inName.__s[HX_GC_CONST_ALLOC_MARK_OFFSET]  & HX_GC_CONST_ALLOC_MARK_BIT)
       {
          for(int i=0;i<mFixedFields;i++)
          {
@@ -210,9 +221,12 @@ hx::Val Anon_obj::__Field(const String &inName, hx::PropertyAccess inCallProp)
                   if (fixed->hash==hash && HX_QSTR_EQ_AE(fixed->key,inName))
                      return fixed->value;
 
-                  int fixed = findFixed(inName,true);
-                  if (fixed>=0)
-                     return getFixed()[fixed].value;
+                  if (mFixedFields>5)
+                  {
+                     int fixed = findFixed(inName,true);
+                     if (fixed>=0)
+                        return getFixed()[fixed].value;
+                  }
                }
             }
          }
@@ -241,12 +255,13 @@ bool Anon_obj::__Remove(String inKey)
    if (slot>=0)
    {
       VariantKey *fixed = getFixed();
+      mFixedFields--;
       while(slot<mFixedFields)
       {
          fixed[slot] = fixed[slot+1];
          slot++;
       }
-      mFixedFields--;
+      fixed[slot].value = ::cpp::Variant();
       return true;
    }
 
@@ -368,15 +383,61 @@ String Anon_obj::toString()
    }
 }
 
+struct FixedOrder
+{
+   const Anon_obj::VariantKey *fixed;
+   FixedOrder(const Anon_obj::VariantKey *inFixed) : fixed(inFixed) { }
+   inline bool operator()(int a, int b) const { return fixed[a].order < fixed[b].order; }
+};
+
 void Anon_obj::__GetFields(Array<String> &outFields)
 {
-   if (mFields.mPtr)
-      outFields = __string_hash_keys(mFields);
    if (mFixedFields>0)
    {
       VariantKey *fixed = getFixed();
-      for(int i=0;i<mFixedFields;i++)
-         outFields->push( fixed[i].key );
+      bool sorted = true;
+      for(int i=1;i<mFixedFields && sorted;i++)
+         sorted = fixed[i-1].order < fixed[i].order;
+
+      if (sorted)
+      {
+         for(int i=0;i<mFixedFields;i++)
+            outFields->push( fixed[i].key );
+      }
+      else if (mFixedFields<=16)
+      {
+         int slots[16];
+         for(int i=0;i<mFixedFields;i++)
+         {
+            int j = i;
+            while(j>0 && fixed[i].order<fixed[slots[j-1]].order)
+            {
+               slots[j] = slots[j-1];
+               j--;
+            }
+            slots[j] = i;
+         }
+         for(int i=0;i<mFixedFields;i++)
+            outFields->push( fixed[slots[i]].key );
+      }
+      else
+      {
+         std::vector<int> slots(mFixedFields);
+         for(int i=0;i<mFixedFields;i++)
+            slots[i] = i;
+         std::sort(slots.begin(), slots.end(), FixedOrder(fixed));
+         for(int i=0;i<mFixedFields;i++)
+            outFields->push( fixed[slots[i]].key );
+      }
+   }
+   if (mFields.mPtr)
+   {
+      Array<String> keys = __string_hash_keys(mFields);
+      if (outFields->length==0)
+         outFields = keys;
+      else
+         for(int i=0;i<keys->length;i++)
+            outFields->push( keys[i] );
    }
 }
 

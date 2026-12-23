@@ -1,6 +1,10 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* JSON: haxe.Json.parse and haxe.Json.stringify run in native code (hx/FastJson.h), about 3 to 4x faster, and the parsed data uses about half the memory because each object is made with the exact number of fields and typed arrays are created right away. Texts with errors or unusual content go through the Haxe parser, so results, field order and error messages are the same
+* Hashing: haxe.crypto.Md5, Sha1, Sha256, Crc32 and Base64 run in native code with the same results. On 1 MB, Crc32 is about 20x faster, Md5, Sha256 and Base64 about 4 to 6x. hxcpp.Hash.crc32 reads 8 bytes at a time
+* Reflection: Type.getInstanceFields keeps the list of each class instead of searching for repeated names on every call, which took time with the square of the number of fields. A class with 360 fields went from 218 to 2 microseconds
+* Objects: anonymous objects find fields whose names have the same hash, no longer read past the end with exactly 5 fields or when a field is removed, and list the fields in the order they were written
 * Build: HXCPP_JUMBO works with cppia hosts (-D scriptable). The script functions that every class declares with the same names clashed when files were joined, so each file in a chunk now gets its own names
 * SSL: on iOS and tvOS a site is only accepted when the system trusts its whole certificate chain and the certificate is for that site. Before, a certificate for another site or a chain signed by an unknown authority was accepted. The intermediates the site sends are given to the system too
 * SSL: macOS asks the system when the bundled roots do not know a certificate, so certificates trusted in the Keychain work, and it still connects when the root keychain can not be opened. A custom CA store stays strict on every Apple platform

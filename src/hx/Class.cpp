@@ -1,5 +1,6 @@
 #include <hxcpp.h>
 #include <map>
+#include <stdlib.h>
 
 #ifdef ANDROID
 #include <android/log.h>
@@ -87,6 +88,7 @@ Class_obj::Class_obj(const String &inClassName,String inStatics[], String inMemb
 
    mStatics = dupFunctions(inStatics);
    mMembers = dupFunctions(inMembers);
+   mInstanceFields = 0;
    mCanCast = inCanCast;
 }
 
@@ -193,17 +195,57 @@ Dynamic Class_obj::ConstructEnum(String inName,DynamicArray inArgs)
 String Class_obj::__ToString() const { return mName; }
 
 
+const Class_obj::InstanceFields *Class_obj::getInstanceFieldList()
+{
+   InstanceFields *known = (InstanceFields *)_hx_atomic_compare_exchange_cast_ptr(&mInstanceFields, 0, 0);
+   if (known)
+      return known;
+
+   const InstanceFields *inherited = mSuper && (*mSuper).mPtr != this ? (*mSuper)->getInstanceFieldList() : 0;
+   int inheritedCount = inherited ? inherited->count : 0;
+   int memberCount = mMembers.mPtr ? mMembers->length : 0;
+   int total = inheritedCount + memberCount;
+
+   int slots = 16;
+   while(slots < total*2)
+      slots += slots;
+
+   String *names = (String *)malloc( sizeof(String)*(total+1) );
+   int *table = (int *)calloc( slots, sizeof(int) );
+   int count = 0;
+
+   for(int i=0;i<total;i++)
+   {
+      const String &name = i<inheritedCount ? inherited->names[i] : mMembers->__unsafe_get(i-inheritedCount);
+      unsigned int slot = name.hash() & (slots-1);
+      while(table[slot] && !(names[ table[slot]-1 ]==name))
+         slot = (slot+1) & (slots-1);
+      if (!table[slot])
+      {
+         names[count] = name;
+         table[slot] = ++count;
+      }
+   }
+   free(table);
+
+   InstanceFields *created = (InstanceFields *)malloc( sizeof(InstanceFields) );
+   created->count = count;
+   created->names = names;
+
+   known = (InstanceFields *)_hx_atomic_compare_exchange_cast_ptr(&mInstanceFields, 0, created);
+   if (known)
+   {
+      free(names);
+      free(created);
+      return known;
+   }
+   return created;
+}
+
 Array<String> Class_obj::GetInstanceFields()
 {
-   Array<String> result = mSuper && (*mSuper).mPtr != this ? (*mSuper)->GetInstanceFields() : Array<String>(0,0);
-   if (mMembers.mPtr)
-      for(int m=0;m<mMembers->size();m++)
-      {
-         const String &mem = mMembers[m];
-         if (result->Find(mem)==-1)
-            result.Add(mem);
-      }
-   return result;
+   const InstanceFields *fields = getInstanceFieldList();
+   return Array_obj<String>::fromData(fields->names, fields->count);
 }
 
 Array<String> Class_obj::GetClassFields()
