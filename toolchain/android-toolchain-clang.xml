@@ -110,6 +110,13 @@
 
   <flag value="-Wl,--gc-sections" unless="debug || HXCPP_ANDROID_NO_GC_SECTIONS" />
   <flag value="-Wl,--icf=safe" if="NDKV23+" unless="debug || HXCPP_ANDROID_NO_ICF" />
+
+  <section if="NDKV23+" unless="debug || HXCPP_ANDROID_NO_PACKED_RELOCATIONS">
+    <flag value="-Wl,--pack-dyn-relocs=android+relr" if="ANDROID_API28+" />
+    <flag value="-Wl,--use-android-relr-tags" if="ANDROID_API28+" />
+    <flag value="-Wl,--pack-dyn-relocs=android" if="ANDROID_API23+" unless="ANDROID_API28+" />
+  </section>
+
   <flag value="-flto" if="HXCPP_OPTIMIZE_LINK" unless="debug || HXCPP_LTO_THIN" />
   <flag value="-flto=thin" if="HXCPP_LTO_THIN" unless="debug" />
   <flag value="-Wl,--thinlto-cache-dir=${HXCPP_COMPILE_CACHE}/thinlto" if="HXCPP_LTO_THIN HXCPP_COMPILE_CACHE" unless="debug" />

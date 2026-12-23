@@ -645,6 +645,11 @@ class Setup
       else {
          globallySetThePlatform(root, defines);
       }
+
+      var api = Std.parseInt(defines.get("HXCPP_ANDROID_PLATFORM"));
+      if (api != null)
+         for (level in 21...(api > 100 ? 100 : api) + 1)
+            defines.set("ANDROID_API" + level + "+", "1");
    }
 
    private static function globallySetThePlatform(root:String, defines:Map<String,String>) {
