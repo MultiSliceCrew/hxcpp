@@ -47,9 +47,9 @@ namespace hx
 const char* EXTERN_CLASS_NAME = "extern";
 
 #ifdef HXCPP_STACK_IDS
-static std::mutex sStackMapMutex;
+static std::mutex &sStackMapMutex = *new std::mutex();
 typedef std::unordered_map<int, StackContext *> StackMap;
-static StackMap sStackMap;
+static StackMap &sStackMap = *new StackMap();
 #endif
 
 // User settable String->Void

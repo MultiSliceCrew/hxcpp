@@ -84,6 +84,29 @@
   <depend name="${HXCPP}/include/hx/thread/Scratch.hpp"/>
   <depend name="${HXCPP}/include/hx/atomic/AtomicInt.hpp"/>
   <depend name="${HXCPP}/include/hx/atomic/AtomicObject.hpp"/>
+  <depend name="${HXCPP}/include/cpp/CppInt32__.h"/>
+  <depend name="${HXCPP}/include/cpp/FastIterator.h"/>
+  <depend name="${HXCPP}/include/cpp/marshal/RootHandle.hpp"/>
+  <depend name="${HXCPP}/include/hx/Boot.h"/>
+  <depend name="${HXCPP}/include/hx/CFFIJsPrime.h"/>
+  <depend name="${HXCPP}/include/hx/CFFINekoLoader.h"/>
+  <depend name="${HXCPP}/include/hx/CFFIPrime.h"/>
+  <depend name="${HXCPP}/include/hx/DynamicImpl.h"/>
+  <depend name="${HXCPP}/include/hx/ErrorCodes.h"/>
+  <depend name="${HXCPP}/include/hx/FastFloat.h"/>
+  <depend name="${HXCPP}/include/hx/FastHash.h"/>
+  <depend name="${HXCPP}/include/hx/FastJson.h"/>
+  <depend name="${HXCPP}/include/hx/FieldRef.h"/>
+  <depend name="${HXCPP}/include/hx/Functions.h"/>
+  <depend name="${HXCPP}/include/hx/IndexRef.h"/>
+  <depend name="${HXCPP}/include/hx/Invoker.h"/>
+  <depend name="${HXCPP}/include/hx/MacrosFixed.h"/>
+  <depend name="${HXCPP}/include/hx/MacrosJumbo.h"/>
+  <depend name="${HXCPP}/include/hx/Memory.h"/>
+  <depend name="${HXCPP}/include/hx/NekoFunc.h"/>
+  <depend name="${HXCPP}/include/hx/StdString.h"/>
+  <depend name="${HXCPP}/include/hx/TelemetryTracy.h"/>
+  <depend name="${HXCPP}/include/hx/Undefine.h"/>
   <section unless="HXCPP_LINK_NO_TOOL_DEPENDS" >
      <depend name="${HXCPP}/toolchain/haxe-target.xml" dateOnly="true" />
      <depend name="${HXCPP}/toolchain/${toolchain}-toolchain.xml" ifExists="${HXCPP}/toolchain/${toolchain}-toolchain.xml" dateOnly="true" />

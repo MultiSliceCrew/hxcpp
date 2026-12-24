@@ -583,7 +583,7 @@ public:
       const int count = (int)keys.size();
       names = ::Array_obj< ::String>::__new(count, count);
       for (int i = 0; i < count; i++)
-         names[i] = make(text + keys[i].start, keys[i].length);
+         names->__unsafe_set(i, make(text + keys[i].start, keys[i].length));
    }
 
    ::cpp::Variant value()

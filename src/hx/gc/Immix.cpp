@@ -5930,6 +5930,12 @@ public:
       mID = GetCurrentThreadId();
       #endif
 
+      #ifndef HXCPP_SINGLE_THREADED_APP
+      std::unique_lock<std::recursive_mutex> stateLock;
+      if (gThreadStateChangeLock)
+         stateLock = std::unique_lock<std::recursive_mutex>(*gThreadStateChangeLock);
+      #endif
+
       #ifdef HXCPP_GC_GENERATIONAL
       if (mOldReferrers)
       {

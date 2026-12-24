@@ -753,6 +753,45 @@ class Test extends utest.Test
       Assert.notNull(new haxe.io.BytesBuffer(), "bad alloc");
    }
 
+   function testJsonWhileCollecting()
+   {
+      log("Test JSON with many field names while other threads collect");
+      var count = 60000;
+      var buf = new StringBuf();
+      for(i in 0...count)
+         buf.add((i==0 ? "[" : ",") + '{"field_$i":"value $i"}');
+      buf.add("]");
+      var text = buf.toString();
+      cpp.vm.Gc.setTargetFreeSpacePercentage(150);
+      var running = true;
+      var done = new sys.thread.Lock();
+      for(t in 0...2)
+         sys.thread.Thread.create(function() {
+            while(running)
+            {
+               var junk = [for(i in 0...2000) "junk " + i];
+               if (junk.length==0)
+                  break;
+            }
+            done.release();
+         });
+      var bad = 0;
+      for(loop in 0...4)
+      {
+         var list:Array<Dynamic> = haxe.Json.parse(text);
+         for(i in 0...count)
+         {
+            var names = Reflect.fields(list[i]);
+            if (names.length!=1 || names[0]!='field_$i')
+               bad++;
+         }
+      }
+      running = false;
+      done.wait();
+      done.wait();
+      Assert.equals(0, bad);
+   }
+
    @:noDebug
    function testNoDebugNoAlloc()
    {
