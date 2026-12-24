@@ -111,7 +111,7 @@ public:
    void operator delete( void *) { }
 
 
-   Class_obj() : mSuper(0), mInstanceFields(0) { };
+   Class_obj() : mSuper(0), mInstanceFields(0), mInstanceFieldsState(0) { };
    Class_obj(const String &inClassName, String inStatics[], String inMembers[],
              hx::ConstructEmptyFunc inConstructEmpty, hx::ConstructArgsFunc inConstructArgs,
              hx::Class *inSuperClass, hx::ConstructEnumFunc inConstructEnum,
@@ -201,6 +201,7 @@ public:
    };
    const InstanceFields *getInstanceFieldList();
    InstanceFields       *mInstanceFields;
+   volatile int         mInstanceFieldsState;
 
    #ifdef HXCPP_SCRIPTABLE
    const hx::StorageInfo*    mMemberStorageInfo;

@@ -637,6 +637,29 @@ class Test extends utest.Test
       Assert.equals(orig, recon);
    }
 
+   function testInstanceFields()
+   {
+      log("Test instance fields");
+
+      var classes:Array<Class<Dynamic>> = [];
+      for(name in ["haxe.io.Bytes","haxe.io.Path","haxe.ds.StringMap","haxe.ds.IntMap","EReg","Date","StringBuf","Xml","Test"])
+      {
+         var cls = Type.resolveClass(name);
+         if (cls!=null)
+            classes.push(cls);
+      }
+
+      var results = new Deque<String>();
+      for(t in 0...4)
+         Thread.create(function() results.add([for(cls in classes) Type.getInstanceFields(cls).join(",")].join(";")));
+
+      var first = results.pop(true);
+      Assert.isTrue(classes.length>1);
+      Assert.isTrue(first.indexOf("testInstanceFields")>=0);
+      for(t in 1...4)
+         Assert.equals(first, results.pop(true));
+   }
+
    // Hide from optimizer
    static function getOne() return 1;
 

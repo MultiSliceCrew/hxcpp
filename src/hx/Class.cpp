@@ -1,6 +1,7 @@
 #include <hxcpp.h>
 #include <map>
 #include <stdlib.h>
+#include <thread>
 
 #ifdef ANDROID
 #include <android/log.h>
@@ -9,6 +10,8 @@
 
 namespace hx
 {
+
+enum InstanceFieldsState { isfEmpty, isfPublishing, isfReady };
 
 typedef std::map<String,Class> ClassMap;
 static ClassMap *sClassMap = 0;
@@ -89,6 +92,7 @@ Class_obj::Class_obj(const String &inClassName,String inStatics[], String inMemb
    mStatics = dupFunctions(inStatics);
    mMembers = dupFunctions(inMembers);
    mInstanceFields = 0;
+   mInstanceFieldsState = isfEmpty;
    mCanCast = inCanCast;
 }
 
@@ -197,9 +201,8 @@ String Class_obj::__ToString() const { return mName; }
 
 const Class_obj::InstanceFields *Class_obj::getInstanceFieldList()
 {
-   InstanceFields *known = (InstanceFields *)_hx_atomic_compare_exchange_cast_ptr(&mInstanceFields, 0, 0);
-   if (known)
-      return known;
+   if (_hx_atomic_load(&mInstanceFieldsState)==isfReady)
+      return mInstanceFields;
 
    const InstanceFields *inherited = mSuper && (*mSuper).mPtr != this ? (*mSuper)->getInstanceFieldList() : 0;
    int inheritedCount = inherited ? inherited->count : 0;
@@ -232,14 +235,18 @@ const Class_obj::InstanceFields *Class_obj::getInstanceFieldList()
    created->count = count;
    created->names = names;
 
-   known = (InstanceFields *)_hx_atomic_compare_exchange_cast_ptr(&mInstanceFields, 0, created);
-   if (known)
+   if (_hx_atomic_compare_exchange(&mInstanceFieldsState, isfEmpty, isfPublishing)==isfEmpty)
    {
-      free(names);
-      free(created);
-      return known;
+      mInstanceFields = created;
+      _hx_atomic_store(&mInstanceFieldsState, isfReady);
+      return created;
    }
-   return created;
+
+   free(names);
+   free(created);
+   while(_hx_atomic_load(&mInstanceFieldsState)!=isfReady)
+      std::this_thread::yield();
+   return mInstanceFields;
 }
 
 Array<String> Class_obj::GetInstanceFields()

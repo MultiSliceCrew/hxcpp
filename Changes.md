@@ -1,6 +1,7 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* ARM: Type.getInstanceFields no longer crashes with SIGBUS on ARM processors, where the cached list was swapped with a pointer sized atomic operation inside a class object that the GC only aligns to 4 bytes. Android apps closed right after opening because of it. The list is now published with an int flag, which is always aligned
 * Android: libraries are linked with packed relocations when the minimum version is Android 9 (API 28) or newer (`--pack-dyn-relocs=android+relr`), and Android 6 to 8 get the older packing. A big app has millions of them: 54 MB of them became about half a MB in one game, which is that much less to download, keep and read at every start. HXCPP_ANDROID_NO_PACKED_RELOCATIONS turns it off. Toolchains can test the API level with ANDROID_API28+ and the like
 * JSON: haxe.Json.parse and haxe.Json.stringify run in native code (hx/FastJson.h), about 3 to 4x faster, and the parsed data uses about half the memory because each object is made with the exact number of fields and typed arrays are created right away. Texts with errors or unusual content go through the Haxe parser, so results, field order and error messages are the same
 * Hashing: haxe.crypto.Md5, Sha1, Sha256, Crc32 and Base64 run in native code with the same results. On 1 MB, Crc32 is about 20x faster, Md5, Sha256 and Base64 about 4 to 6x. hxcpp.Hash.crc32 reads 8 bytes at a time
