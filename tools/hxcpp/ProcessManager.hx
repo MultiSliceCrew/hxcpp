@@ -432,6 +432,13 @@ class ProcessManager
       return -1;
    }
 
+   public static function takeFailure():String
+   {
+      var text = lastFailure.value;
+      lastFailure.value = null;
+      return text==null ? "" : text;
+   }
+
    static function runRetry(command:String, args:Array<String>, inText:String, quiet:Bool):Int
    {
       retryLock.acquire();

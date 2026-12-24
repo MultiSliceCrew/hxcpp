@@ -657,32 +657,32 @@ class BuildTool
 
          Profile.push("compile");
 
-         var compile_progress = null;
-         if (!Log.verbose)
-            compile_progress = new Progress(0,to_be_compiled.length);
+         compileFiles(to_be_compiled, groupHeader, pchStamp);
 
-         if (threadPool==null)
+         var clashed = to_be_compiled.filter(function(file) return file.mClashed);
+         if (clashed.length>0 && threadExitCode==0)
          {
-            for(file in to_be_compiled)
-               mCompiler.compile(file,-1,groupHeader,pchStamp,compile_progress);
-         }
-         else
-         {
-            Log.initMultiThreaded();
-            var mutex = threadPool.mutex;
-            var compiler = mCompiler;
-            threadPool.setArrayCount(to_be_compiled.length);
-            threadPool.runJob( function(threadId:Int) {
-                  while(threadExitCode==0)
-                  {
-                     var index = threadPool.getNextIndex();
-                     if (index<0)
-                        break;
-                     var file = to_be_compiled[index];
+            var parts = new Array<File>();
+            for(file in clashed)
+            {
+               groupObjs.remove(mCompiler.getCachedObjName(file));
+               for(part in file.mParts)
+                  parts.push(part);
+            }
+            Log.lock();
+            Log.info('${Log.YELLOW}${clashed.length} jumbo chunk${clashed.length==1 ? "" : "s"} did not compile together, compiling ${parts.length} files on their own${Log.NORMAL}');
+            Log.unlock();
 
-                     compiler.compile(file,threadId,groupHeader,pchStamp,compile_progress);
-                  }
-            });
+            for(part in parts)
+            {
+               if (useCache)
+                  part.computeDependHash(null);
+               groupObjs.push(mCompiler.getCachedObjName(part));
+            }
+            sortLargestFirst(parts);
+            compileFiles(parts, null, pchStamp);
+            if (threadExitCode==0)
+               saveJumboApart(parts);
          }
          Profile.pop();
 
@@ -1523,18 +1523,41 @@ class BuildTool
 
 
    // Setting HXCPP_COMPILE_THREADS to 2x number or cores can help with hyperthreading
+   function compileFiles(files:Array<File>, groupHeader:Void->Void, pchStamp:Null<Float>)
+   {
+      var threadPool = sThreadPool;
+      var progress = Log.verbose ? null : new Progress(0,files.length);
+
+      if (threadPool==null)
+      {
+         for(file in files)
+            mCompiler.compile(file,-1,groupHeader,pchStamp,progress);
+      }
+      else
+      {
+         Log.initMultiThreaded();
+         var compiler = mCompiler;
+         threadPool.setArrayCount(files.length);
+         threadPool.runJob( function(threadId:Int) {
+               while(threadExitCode==0)
+               {
+                  var index = threadPool.getNextIndex();
+                  if (index<0)
+                     break;
+
+                  compiler.compile(files[index],threadId,groupHeader,pchStamp,progress);
+               }
+         });
+      }
+   }
+
    static function sortLargestFirst(files:Array<File>)
    {
       var sizes = new Map<String,Float>();
       var known = new Array<{bytes:Float, seconds:Float}>();
       for(file in files)
       {
-         var size:Float = 0;
-         try
-         {
-            size = FileSystem.stat(file.mDir + file.mName).size;
-         }
-         catch(e:Dynamic) { }
+         var size = file.getSize();
          sizes.set(file.mDir + file.mName, size);
          var seconds = CompileCache.historyTime(file.mName);
          if (seconds != null && size > 0)
@@ -1568,8 +1591,13 @@ class BuildTool
    function makeJumbo(group:FileGroup)
    {
       var members = new Array<File>();
+      var apart = loadJumboApart();
+      var maxKB = Std.parseInt(readDefine(mDefines, "HXCPP_JUMBO_MAX_KB"));
+      var maxSize = (maxKB==null || maxKB<=0 ? 256 : maxKB) * 1024.0;
       for(file in group.mFiles)
       {
+         if (apart.exists(file.mName) || file.getSize()>maxSize)
+            continue;
          if (!StringTools.endsWith(file.mName, ".cpp") || file.mCompilerFlags.length>0 || file.mTags!=null || file.mEmbedName!=null || file.mScramble!=null)
             continue;
          if (file.mName.indexOf("__jumbo_")>=0 || file.mName.indexOf("__main__")>=0 || file.mName.indexOf("__lib__")>=0 || file.mName.indexOf("__boot__")>=0 || file.mName.indexOf("__resources__")>=0 || file.mName.indexOf("__files__")>=0)
@@ -1590,7 +1618,7 @@ class BuildTool
       }
 
       var requested = Std.parseInt(mDefines.get("HXCPP_JUMBO"));
-      var chunks = requested!=null && requested>1 ? requested : Std.int(Math.max(8, sCompileThreadCount*3));
+      var chunks = requested!=null && requested>1 ? requested : jumboChunks(members.length);
       if (chunks>members.length)
          chunks = members.length;
 
@@ -1616,7 +1644,7 @@ class BuildTool
             continue;
          bucket.sort(function(a,b) return a.mName<b.mName ? -1 : (a.mName>b.mName ? 1 : 0));
          var hashes = new Array<String>();
-         var lines = new Array<String>();
+         var lines = group.mPrecompiledHeader!="" ? ["#include <" + group.mPrecompiledHeader + ".h>"] : [];
          var depends = new Array<String>();
          for(file in bucket)
          {
@@ -1643,10 +1671,54 @@ class BuildTool
             sys.io.File.saveContent(name, content);
          var jumbo = new File(name, group);
          jumbo.mDepends = depends;
+         jumbo.mParts = bucket;
          group.addFile(jumbo);
          made++;
       }
       Log.v('Jumbo build: ${members.length} files in $made chunks');
+   }
+
+   static function jumboChunks(files:Int):Int
+   {
+      var chunks = 8;
+      while(chunks*2*16 <= files)
+         chunks *= 2;
+      return chunks;
+   }
+
+   function jumboApartPath():String
+   {
+      return CompileCache.hasCache ? CompileCache.compileCache + "/jumbo-apart.txt" :
+         PathManager.combine(PathManager.combine(mCompiler.mObjDir, "jumbo"), "apart.txt");
+   }
+
+   function loadJumboApart():Map<String,Bool>
+   {
+      var names = new Map<String,Bool>();
+      try
+      {
+         var path = jumboApartPath();
+         if (FileSystem.exists(path))
+            for(name in sys.io.File.getContent(path).split("\n"))
+               if (name!="")
+                  names.set(name, true);
+      }
+      catch(e:Dynamic) { }
+      return names;
+   }
+
+   function saveJumboApart(files:Array<File>)
+   {
+      try
+      {
+         var names = loadJumboApart();
+         for(file in files)
+            names.set(file.mName, true);
+         var list = [for(name in names.keys()) name];
+         list.sort(function(a,b) return a<b ? -1 : (a>b ? 1 : 0));
+         sys.io.File.saveContent(jumboApartPath(), list.join("\n"));
+      }
+      catch(e:Dynamic) { }
    }
 
    function jumboClashes(path:String):Array<String>

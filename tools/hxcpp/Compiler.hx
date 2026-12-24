@@ -505,7 +505,18 @@ class Compiler
          var compileStart = haxe.Timer.stamp();
          if (inTid >= 0)
          {
-            if (BuildTool.threadExitCode == 0)
+            if (inFile.mParts!=null && BuildTool.threadExitCode == 0)
+            {
+               if (ProcessManager.runProcessThreaded(exe, args, null, true)!=0 && BuildTool.threadExitCode == 0)
+               {
+                  inFile.mClashed = true;
+                  Log.v(ProcessManager.takeFailure());
+                  if (FileSystem.exists(obj_name))
+                     FileSystem.deleteFile(obj_name);
+                  return finalName;
+               }
+            }
+            else if (BuildTool.threadExitCode == 0)
             {
                var err = ProcessManager.runCompileProcess(exe, args, null);
                cleanTmp(tmpFile);
@@ -519,8 +530,16 @@ class Compiler
          }
          else
          {
-            var result = ProcessManager.runCompileProcess(exe, args, null);
+            var result = inFile.mParts!=null ? ProcessManager.runProcessThreaded(exe, args, null, true) : ProcessManager.runCompileProcess(exe, args, null);
             cleanTmp(tmpFile);
+            if (result!=0 && inFile.mParts!=null)
+            {
+               inFile.mClashed = true;
+               Log.v(ProcessManager.takeFailure());
+               if (FileSystem.exists(obj_name))
+                  FileSystem.deleteFile(obj_name);
+               return finalName;
+            }
             if (result!=0)
             {
                if (FileSystem.exists(obj_name))

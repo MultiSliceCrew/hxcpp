@@ -26,6 +26,8 @@ class File
    public var mCxxStandard:Null<Int>;
    public var mObjCStandard:Null<Int>;
    public var mObjCxxStandard:Null<Int>;
+   public var mParts:Array<File>;
+   public var mClashed:Bool;
    static public var mDependMutex = new Mutex();
 
    public function new(inName:String, inGroup:FileGroup)
@@ -44,6 +46,25 @@ class File
       mTags = null;
    }
    
+   public function getSize():Float
+   {
+      if (mParts!=null)
+      {
+         var total = 0.0;
+         for(part in mParts)
+            total += part.getSize();
+         return total;
+      }
+      try
+      {
+         return FileSystem.stat(mDir + mName).size;
+      }
+      catch(e:Dynamic)
+      {
+         return 0;
+      }
+   }
+
    inline public function getCacheProject() return mGroup.getCacheProject();
 
    public function isNvcc() return mGroup.mNvcc;
