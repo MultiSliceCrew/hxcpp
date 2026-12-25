@@ -12,6 +12,9 @@ import neko.vm.Mutex;
 class File
 {
    static var mFileHashes = new Map<String,String>();
+   static var mUsedNames = new Array<String>();
+   static var mUsedPaths = new Map<String,String>();
+   static var mFileUses = new Map<String,Array<String>>();
    public var mName:String;
    public var mDir:String;
    public var mDependHash:String;
@@ -28,6 +31,7 @@ class File
    public var mObjCxxStandard:Null<Int>;
    public var mParts:Array<File>;
    public var mClashed:Bool;
+   public var mClashText:String;
    static public var mDependMutex = new Mutex();
 
    public function new(inName:String, inGroup:FileGroup)
@@ -98,6 +102,78 @@ class File
       mDependHash = haxe.crypto.Md5.encode(mDependHash);
    }
 
+   public static function trackUsed(inPath:String)
+   {
+      var name = haxe.io.Path.withoutDirectory(inPath);
+      if (!mUsedPaths.exists(name))
+      {
+         mUsedNames.push(name);
+         mUsedPaths.set(name, inPath);
+      }
+   }
+
+   static function rememberUses(inName:String, inContent:String)
+   {
+      if (mUsedNames.length==0 || inContent.indexOf(".h>")<0 && inContent.indexOf('.h"')<0)
+         return;
+      var uses:Array<String> = null;
+      for(name in mUsedNames)
+         if (inContent.indexOf(name)>=0)
+         {
+            if (uses==null)
+               uses = [];
+            uses.push(name);
+         }
+      if (uses!=null)
+         mFileUses.set(inName, uses);
+   }
+
+   public function getUsedHash(inTracked:Array<String>):String
+   {
+      if (inTracked.length==0)
+         return "";
+      mDependMutex.acquire();
+      var result = "";
+      try
+      {
+         var found = new Map<String,Bool>();
+         var pending = new Array<String>();
+         function add(path:String)
+         {
+            getFileHash(path, null);
+            var uses = mFileUses.get(path);
+            if (uses!=null)
+               for(name in uses)
+                  if (!found.exists(name))
+                  {
+                     found.set(name, true);
+                     pending.push(name);
+                  }
+         }
+         if (mParts!=null)
+         {
+            for(part in mParts)
+               add(part.mDir + part.mName);
+         }
+         else
+            add(mDir + mName);
+         for(depend in mDepends)
+            add(depend);
+         while(pending.length>0)
+            add(mUsedPaths.get(pending.pop()));
+         for(path in inTracked)
+            if (found.exists(haxe.io.Path.withoutDirectory(path)))
+               result += getFileHash(path, null);
+      }
+      catch(e:Dynamic)
+      {
+         mDependMutex.release();
+         throw e;
+      }
+      mDependMutex.release();
+      return result;
+   }
+
    public function getDependString()
    {
       return "FILES(" + mDepends.join(",") + ")";
@@ -113,6 +189,7 @@ class File
             var content = sys.io.File.getContent(inName);
             result = haxe.crypto.Md5.encode(content);
             mFileHashes.set(inName,result);
+            rememberUses(inName,content);
          }
          return result;
       }
@@ -132,6 +209,7 @@ class File
             result = haxe.crypto.Md5.encode(content);
             mDependMutex.acquire();
             mFileHashes.set(inName,result);
+            rememberUses(inName,content);
             mDependMutex.release();
          }
 

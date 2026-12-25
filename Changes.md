@@ -1,6 +1,11 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Build: joined files (HXCPP_JUMBO) are compiled with the same C++ standard as the files they join. Without it clang refused the precompiled header ("C++14 was disabled in PCH file but is currently enabled"), so on Android and macOS every joined file failed after minutes of work and all the files were compiled one by one. GCC gave no error, but compiled every joined file without the precompiled header
+* Build: when files can not share a chunk, only the ones named in the errors are compiled alone. The others are joined again, up to three times, and the log says which names clashed
+* Build: HXCPP_LINUX_CLANG compiles with clang on Linux, about 30% faster than GCC at the same optimization level, and a CXX with "clang" in its name is treated as clang
+* Build: FastFloat.h, FastHash.h, FastJson.h, Memory.h and DynamicImpl.h are followed file by file. Changing one of them recompiles only the files that include it instead of the whole project, and the compile cache keeps the rest. In a build file, `<depend name="..." onlyIfUsed="true" />` does the same for other headers
+* Linux: big blocks of memory made by native code go back to the system when they are freed. glibc raised the size that it gives back every time a bigger block was freed, up to 32 MB, so games that load and free pictures kept growing. MALLOC_MMAP_THRESHOLD_ or HXCPP_KEEP_MALLOC_DEFAULTS keep the old behaviour
 * JSON: fixed a crash or lost field names when a file with many different field names was read while another thread made the collector run. The list of names was filled without telling the generational collector, so the names could be freed while the file was still being read
 * GC: a thread that attaches at the moment a collection ends can no longer start without its list of changed objects, which lost what it wrote to old objects. Threads that attach often, such as video callbacks, were the most exposed
 * Threads: closing the application while a native thread attaches, such as a video still playing, no longer crashes on exit

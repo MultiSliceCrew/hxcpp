@@ -76,6 +76,10 @@
   <flag value="-fpic" unless="nx"/>
   <flag value="-fPIC" unless="nx"/>
   <flag value="-Wno-overflow" />
+  <flag value="-Wno-parentheses" if="HXCPP_CLANG"/>
+  <flag value="-Wno-parentheses-equality" if="HXCPP_CLANG"/>
+  <flag value="-Wno-unused-value" if="HXCPP_CLANG"/>
+  <cppflag value="-Wno-return-type-c-linkage" if="HXCPP_CLANG"/>
   <cppflag value="-Wno-invalid-offsetof" />
   <flag value="-DHX_LINUX"/>
   <flag value="-DRASPBERRYPI=RASPBERRYPI" if="rpi"/>

@@ -662,27 +662,67 @@ class BuildTool
          var clashed = to_be_compiled.filter(function(file) return file.mClashed);
          if (clashed.length>0 && threadExitCode==0)
          {
+            var joined = to_be_compiled.filter(function(file) return file.mParts!=null).length;
+            var fewChunks = clashed.length*2 <= joined;
+            var culprits = new Array<File>();
             var parts = new Array<File>();
-            for(file in clashed)
+            var round = 1;
+            while(clashed.length>0 && threadExitCode==0)
             {
-               groupObjs.remove(mCompiler.getCachedObjName(file));
-               for(part in file.mParts)
-                  parts.push(part);
+               reportClash(clashed);
+               var again = new Array<File>();
+               for(file in clashed)
+               {
+                  groupObjs.remove(mCompiler.getCachedObjName(file));
+                  var blamed = round<=3 ? jumboCulprits(file) : [];
+                  var others = file.mParts.filter(function(part) return blamed.indexOf(part)<0);
+                  if (blamed.length>0)
+                  {
+                     for(part in blamed)
+                        culprits.push(part);
+                     if (others.length>1)
+                     {
+                        var base = file.mName.split("_again")[0];
+                        if (StringTools.endsWith(base, ".cpp"))
+                           base = base.substr(0, base.length-4);
+                        again.push(writeJumbo(group, base + "_again" + round + ".cpp", others, new Map<String,String>()));
+                     }
+                     else
+                        parts = parts.concat(others);
+                  }
+                  else
+                     parts = parts.concat(file.mParts);
+               }
+               for(file in again)
+               {
+                  if (useCache)
+                     file.computeDependHash(null);
+                  groupObjs.push(mCompiler.getCachedObjName(file));
+               }
+               sortLargestFirst(again);
+               if (again.length>0)
+                  compileFiles(again, null, pchStamp);
+               clashed = again.filter(function(file) return file.mClashed);
+               round++;
             }
-            Log.lock();
-            Log.info('${Log.YELLOW}${clashed.length} jumbo chunk${clashed.length==1 ? "" : "s"} did not compile together, compiling ${parts.length} files on their own${Log.NORMAL}');
-            Log.unlock();
 
-            for(part in parts)
+            var alone = culprits.concat(parts);
+            if (threadExitCode==0 && alone.length>0)
             {
-               if (useCache)
-                  part.computeDependHash(null);
-               groupObjs.push(mCompiler.getCachedObjName(part));
+               Log.lock();
+               Log.info('${Log.YELLOW}Compiling ${alone.length} file${alone.length==1 ? "" : "s"} on their own${Log.NORMAL}');
+               Log.unlock();
+               for(part in alone)
+               {
+                  if (useCache)
+                     part.computeDependHash(null);
+                  groupObjs.push(mCompiler.getCachedObjName(part));
+               }
+               sortLargestFirst(alone);
+               compileFiles(alone, null, pchStamp);
             }
-            sortLargestFirst(parts);
-            compileFiles(parts, null, pchStamp);
             if (threadExitCode==0)
-               saveJumboApart(parts);
+               saveJumboApart(fewChunks ? alone : culprits);
          }
          Profile.pop();
 
@@ -1164,7 +1204,8 @@ class BuildTool
                   if (el.has.name)
                   {
                      var dateOnly = el.has.dateOnly && parseBool( substitute(el.att.dateOnly) );
-                     group.addDepend( substitute(el.att.name), dateOnly );
+                     var onlyIfUsed = el.has.onlyIfUsed && parseBool( substitute(el.att.onlyIfUsed) );
+                     group.addDepend( substitute(el.att.name), dateOnly, onlyIfUsed );
                   }
                   else if (el.has.files)
                   {
@@ -1600,6 +1641,8 @@ class BuildTool
             continue;
          if (!StringTools.endsWith(file.mName, ".cpp") || file.mCompilerFlags.length>0 || file.mTags!=null || file.mEmbedName!=null || file.mScramble!=null)
             continue;
+         if (file.mCxxStandard!=group.mCxxStandard)
+            continue;
          if (file.mName.indexOf("__jumbo_")>=0 || file.mName.indexOf("__main__")>=0 || file.mName.indexOf("__lib__")>=0 || file.mName.indexOf("__boot__")>=0 || file.mName.indexOf("__resources__")>=0 || file.mName.indexOf("__files__")>=0)
             continue;
          members.push(file);
@@ -1632,10 +1675,8 @@ class BuildTool
          buckets[index].push(file);
       }
 
-      var scriptable = mDefines.exists("scriptable");
       var dir = PathManager.combine(mCompiler.mObjDir, "jumbo");
       PathManager.mkdir(dir);
-      var cwd = Sys.getCwd();
       var made = 0;
       for(index in 0...chunks)
       {
@@ -1643,39 +1684,113 @@ class BuildTool
          if (bucket.length==0)
             continue;
          bucket.sort(function(a,b) return a.mName<b.mName ? -1 : (a.mName>b.mName ? 1 : 0));
-         var hashes = new Array<String>();
-         var lines = group.mPrecompiledHeader!="" ? ["#include <" + group.mPrecompiledHeader + ".h>"] : [];
-         var depends = new Array<String>();
          for(file in bucket)
-         {
-            var path = file.mDir + file.mName;
-            if (!PathManager.isAbsolute(path))
-               path = PathManager.combine(cwd, path);
-            path = StringTools.replace(path, "\\", "/");
-            hashes.push(File.getFileHash(path, hashCache));
-            var clashes = scriptable ? jumboClashes(path) : [];
-            var suffix = "_J" + hashes.length;
-            for(name in clashes)
-               lines.push("#define " + name + " " + name + suffix);
-            lines.push('#include "' + path + '"');
-            for(name in clashes)
-               lines.push("#undef " + name);
-            for(depend in file.mDepends)
-               if (depends.indexOf(depend)<0)
-                  depends.push(depend);
             group.mFiles.remove(file.mName);
-         }
-         var content = "// " + haxe.crypto.Md5.encode(hashes.join(",")) + "\n" + lines.join("\n") + "\n";
-         var name = PathManager.combine(dir, "__jumbo_" + index + ".cpp");
-         if (!FileSystem.exists(name) || sys.io.File.getContent(name)!=content)
-            sys.io.File.saveContent(name, content);
-         var jumbo = new File(name, group);
-         jumbo.mDepends = depends;
-         jumbo.mParts = bucket;
-         group.addFile(jumbo);
+         group.addFile(writeJumbo(group, PathManager.combine(dir, "__jumbo_" + index + ".cpp"), bucket, hashCache));
          made++;
       }
       Log.v('Jumbo build: ${members.length} files in $made chunks');
+   }
+
+   function writeJumbo(group:FileGroup, name:String, bucket:Array<File>, hashCache:Map<String,String>):File
+   {
+      var scriptable = mDefines.exists("scriptable");
+      var cwd = Sys.getCwd();
+      var hashes = new Array<String>();
+      var lines = group.mPrecompiledHeader!="" ? ["#include <" + group.mPrecompiledHeader + ".h>"] : [];
+      var depends = new Array<String>();
+      var known = new Map<String,Bool>();
+      for(file in bucket)
+      {
+         var path = jumboPath(file, cwd);
+         hashes.push(File.getFileHash(path, hashCache));
+         var clashes = scriptable ? jumboClashes(path) : [];
+         var suffix = "_J" + hashes.length;
+         for(name in clashes)
+            lines.push("#define " + name + " " + name + suffix);
+         lines.push('#include "' + path + '"');
+         for(name in clashes)
+            lines.push("#undef " + name);
+         for(depend in file.mDepends)
+            if (!known.exists(depend))
+            {
+               known.set(depend, true);
+               depends.push(depend);
+            }
+      }
+      var content = "// " + haxe.crypto.Md5.encode(hashes.join(",")) + "\n" + lines.join("\n") + "\n";
+      if (!FileSystem.exists(name) || sys.io.File.getContent(name)!=content)
+         sys.io.File.saveContent(name, content);
+      var jumbo = new File(name, group);
+      jumbo.mCStandard = group.mCStandard;
+      jumbo.mCxxStandard = group.mCxxStandard;
+      jumbo.mObjCStandard = group.mObjCStandard;
+      jumbo.mObjCxxStandard = group.mObjCxxStandard;
+      jumbo.mDepends = depends;
+      jumbo.mParts = bucket;
+      return jumbo;
+   }
+
+   static function jumboPath(file:File, cwd:String):String
+   {
+      var path = file.mDir + file.mName;
+      if (!PathManager.isAbsolute(path))
+         path = PathManager.combine(cwd, path);
+      return StringTools.replace(path, "\\", "/");
+   }
+
+   static function jumboCulprits(chunk:File):Array<File>
+   {
+      var blamed = new Array<File>();
+      if (chunk.mClashText==null)
+         return blamed;
+      var cwd = Sys.getCwd();
+      var errors = chunk.mClashText.split("\n").filter(function(line) return ~/\berror\b/i.match(line));
+      if (errors.length==0)
+         return blamed;
+      for(part in chunk.mParts)
+      {
+         var path = jumboPath(part, cwd);
+         var windowsPath = StringTools.replace(path, "/", "\\");
+         for(line in errors)
+            if (line.indexOf(path)>=0 || line.indexOf(windowsPath)>=0)
+            {
+               blamed.push(part);
+               break;
+            }
+      }
+      return blamed;
+   }
+
+   static function reportClash(clashed:Array<File>)
+   {
+      Log.lock();
+      Log.info('${Log.YELLOW}${clashed.length} jumbo chunk${clashed.length==1 ? "" : "s"} did not compile together${Log.NORMAL}');
+      var shown = new Map<String,Bool>();
+      var count = 0;
+      for(file in clashed)
+      {
+         if (file.mClashText==null)
+            continue;
+         for(line in file.mClashText.split("\n"))
+         {
+            if (!~/\berror\b/i.match(line) || ~/^\d+ errors? generated/.match(line))
+               continue;
+            var reason = StringTools.trim(line);
+            var at = reason.indexOf("error");
+            var key = at>=0 ? reason.substr(at) : reason;
+            if (!shown.exists(key))
+            {
+               shown.set(key, true);
+               Log.info("   " + (reason.length>400 ? reason.substr(0,400) + "..." : reason));
+               count++;
+            }
+            break;
+         }
+         if (count>=5)
+            break;
+      }
+      Log.unlock();
    }
 
    static function jumboChunks(files:Int):Int
@@ -1688,8 +1803,8 @@ class BuildTool
 
    function jumboApartPath():String
    {
-      return CompileCache.hasCache ? CompileCache.compileCache + "/jumbo-apart.txt" :
-         PathManager.combine(PathManager.combine(mCompiler.mObjDir, "jumbo"), "apart.txt");
+      return CompileCache.hasCache ? CompileCache.compileCache + "/jumbo-apart-2.txt" :
+         PathManager.combine(PathManager.combine(mCompiler.mObjDir, "jumbo"), "apart-2.txt");
    }
 
    function loadJumboApart():Map<String,Bool>
@@ -2680,6 +2795,12 @@ class BuildTool
                m64 = true;
             }
             defines.set("BINDIR", arm64 ? "LinuxArm64" : armv7 ? "LinuxArm" : m64 ? "Linux64" : "Linux");
+
+            if ((defines.exists("HXCPP_LINUX_CLANG") || Sys.getEnv("HXCPP_LINUX_CLANG")!=null) && !defines.exists("CXX") && Sys.getEnv("CXX")==null)
+               defines.set("CXX","clang++");
+            var cxx = defines.exists("CXX") ? defines.get("CXX") : Sys.getEnv("CXX");
+            if (cxx!=null && cxx.indexOf("clang")>=0 && !defines.exists("HXCPP_CLANG"))
+               defines.set("HXCPP_CLANG","1");
          }
       }
       else if ( (new EReg("mac","i")).match(os) )

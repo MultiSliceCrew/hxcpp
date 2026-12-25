@@ -510,7 +510,8 @@ class Compiler
                if (ProcessManager.runProcessThreaded(exe, args, null, true)!=0 && BuildTool.threadExitCode == 0)
                {
                   inFile.mClashed = true;
-                  Log.v(ProcessManager.takeFailure());
+                  inFile.mClashText = ProcessManager.takeFailure();
+                  Log.v(inFile.mClashText);
                   if (FileSystem.exists(obj_name))
                      FileSystem.deleteFile(obj_name);
                   return finalName;
@@ -535,7 +536,8 @@ class Compiler
             if (result!=0 && inFile.mParts!=null)
             {
                inFile.mClashed = true;
-               Log.v(ProcessManager.takeFailure());
+               inFile.mClashText = ProcessManager.takeFailure();
+               Log.v(inFile.mClashText);
                if (FileSystem.exists(obj_name))
                   FileSystem.deleteFile(obj_name);
                return finalName;
@@ -636,7 +638,8 @@ class Compiler
       if (contents!="")
       {
          var md5 = Md5.encode(contents + args.join(" ") +
-             inFile.mGroup.mDependHash + mCompilerVersion + inFile.mDependHash );
+             inFile.mGroup.mDependHash + mCompilerVersion + inFile.mDependHash +
+             inFile.getUsedHash(inFile.mGroup.mUsedDepends) );
          return CompileCache.getCacheName(inFile.getCacheProject(),md5,mExt);
       }
       else
@@ -732,6 +735,8 @@ class Compiler
 
       // Like objs/hxcpp.pch or objs/wx.gch
       var pch_name = dir + "/" + file + mPCHExt;
+      if (mPCH == "gcc")
+         writePchForward(dir, file, header);
       if (inGroup.isCached() || inReuseIfPossible)
       {
           // No obj needed for gcc
@@ -798,6 +803,15 @@ class Compiler
       if (mPCH == "msvc")
          return  PathManager.combine(dir, file + mExt);
       return null;
+   }
+
+   function writePchForward(dir:String, file:String, header:String)
+   {
+      var name = dir + "/" + file + ".h";
+      if (FileSystem.exists(name))
+         return;
+      PathManager.mkdir(dir);
+      sys.io.File.saveContent(name, "#pragma GCC system_header\n#include_next <" + header + ".h>\n");
    }
 
    public function setPCH(inPCH:String)

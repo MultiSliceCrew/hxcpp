@@ -1,6 +1,11 @@
 #include <hxcpp.h>
 #include <hxMath.h>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#include <stdlib.h>
+#endif
+
 #ifdef HX_WINRT
 #include<Roapi.h>
 #endif
@@ -10,6 +15,11 @@ namespace hx
 void Boot()
 {
    //__hxcpp_enable(false);
+   #if defined(__GLIBC__) && !defined(HXCPP_KEEP_MALLOC_DEFAULTS)
+   if (!getenv("MALLOC_MMAP_THRESHOLD_"))
+      mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+   #endif
+
    #ifdef HX_WINRT
    HRESULT hr = ::RoInitialize(  RO_INIT_MULTITHREADED );
    #endif

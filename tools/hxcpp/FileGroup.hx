@@ -16,6 +16,7 @@ class FileGroup
    public var mId:String;
    public var mConfig:String;
    public var mCacheDepends:Array<String>;
+   public var mUsedDepends:Array<String>;
    public var mDependHash:String;
    public var mAsLibrary:Bool;
    public var mAddTwice:Bool;
@@ -47,6 +48,7 @@ class FileGroup
       mCompilerFlags = [];
       mPrecompiledHeader = "";
       mCacheDepends = [];
+      mUsedDepends = [];
       mMissingDepends = [];
       mOptions = [];
       mHLSLs = [];
@@ -133,7 +135,7 @@ class FileGroup
    }
 
 
-   public function addDepend(inFile:String, inDateOnly:Bool)
+   public function addDepend(inFile:String, inDateOnly:Bool, inOnlyIfUsed:Bool = false)
    {
       if (mSetImportDir && !Path.isAbsolute(inFile) )
          inFile = PathManager.combine(mDir, inFile);
@@ -149,7 +151,12 @@ class FileGroup
          mNewestFile = inFile;
       }
 
-      if (!inDateOnly)
+      if (inOnlyIfUsed)
+      {
+         mUsedDepends.push(inFile);
+         File.trackUsed(inFile);
+      }
+      else if (!inDateOnly)
          mCacheDepends.push(inFile);
    }
 
@@ -168,6 +175,9 @@ class FileGroup
 
       for(depend in inGroup.mCacheDepends)
          mCacheDepends.push(depend);
+
+      for(depend in inGroup.mUsedDepends)
+         mUsedDepends.push(depend);
 
       for(missing in inGroup.mMissingDepends)
          mMissingDepends.push(missing);
