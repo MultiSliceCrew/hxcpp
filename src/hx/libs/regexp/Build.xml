@@ -2,6 +2,12 @@
 
 <pragma once="true" />
 
+<!-- Expressions that run often become machine code. Apple only lets signed apps with an entitlement make code while they
+     run, and some systems do not allow it at all. HXCPP_NO_PCRE_JIT turns it off, HXCPP_PCRE_JIT turns it on for macOS. -->
+<set name="hxcpp_pcre_jit" value="1" if="linux || windows || android" />
+<set name="hxcpp_pcre_jit" value="1" if="macos HXCPP_PCRE_JIT" />
+<unset name="hxcpp_pcre_jit" if="HXCPP_NO_PCRE_JIT || winrt || emscripten" />
+
 <set name="PCRE_DIR" value="${HXCPP}/project/thirdparty/pcre2-10.42/src" />
 
 <files id="pcre2-8" tags="" >
@@ -11,6 +17,7 @@
 
   <compilerflag value="-DPCRE2_CODE_UNIT_WIDTH=8" />
   <compilerflag value="-DSUPPORT_PCRE2_8" />
+  <compilerflag value="-DSUPPORT_JIT" if="hxcpp_pcre_jit" />
 
   <include name="${this_dir}/pcre2_sources.xml" />
 </files>
@@ -22,6 +29,7 @@
 
   <compilerflag value="-DPCRE2_CODE_UNIT_WIDTH=16" />
   <compilerflag value="-DSUPPORT_PCRE2_16" />
+  <compilerflag value="-DSUPPORT_JIT" if="hxcpp_pcre_jit" />
 
   <include name="${this_dir}/pcre2_sources.xml" />
 </files>
@@ -33,6 +41,7 @@
   <cache value="true" asLibrary="true" />
 
   <compilerflag value="-I${PCRE_DIR}"/>
+  <compilerflag value="-DSUPPORT_JIT" if="hxcpp_pcre_jit" />
 
   <file name="${this_dir}/RegExp.cpp"/>
 </files>

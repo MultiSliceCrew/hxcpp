@@ -12,6 +12,28 @@
 
 // --- Deque ----------------------------------------------------------
 
+namespace
+{
+
+// Takes a lock that is almost always free. Only a thread that has to wait tells the collector about it,
+// because that takes several times longer than the lock.
+struct QuickLock
+{
+	QuickLock(HxMutex &inMutex) : mMutex(inMutex)
+	{
+		if (mMutex.TryLock())
+			return;
+		hx::EnterGCFreeZone();
+		mMutex.Lock();
+		hx::ExitGCFreeZone();
+	}
+	~QuickLock() { mMutex.Unlock(); }
+
+	HxMutex &mMutex;
+};
+
+}
+
 struct Deque : public Array_obj<Dynamic>
 {
 	Deque() : Array_obj<Dynamic>(0,0) { }
@@ -48,18 +70,14 @@ struct Deque : public Array_obj<Dynamic>
 	HxMutex     mMutex;
 	void PushBack(Dynamic inValue)
 	{
-		hx::EnterGCFreeZone();
-		AutoLock lock(mMutex);
-		hx::ExitGCFreeZone();
+		QuickLock lock(mMutex);
 
 		push(inValue);
 		mSemaphore.Set();
 	}
 	void PushFront(Dynamic inValue)
 	{
-		hx::EnterGCFreeZone();
-		AutoLock lock(mMutex);
-		hx::ExitGCFreeZone();
+		QuickLock lock(mMutex);
 
 		unshift(inValue);
 		mSemaphore.Set();
@@ -68,13 +86,13 @@ struct Deque : public Array_obj<Dynamic>
 
 	Dynamic PopFront(bool inBlock)
 	{
-		hx::EnterGCFreeZone();
-		AutoLock lock(mMutex);
 		if (!inBlock)
 		{
-			hx::ExitGCFreeZone();
+			QuickLock lock(mMutex);
 			return shift();
 		}
+		hx::EnterGCFreeZone();
+		AutoLock lock(mMutex);
 		// Ok - wait for something on stack...
 		while(!length)
 		{
@@ -91,17 +109,13 @@ struct Deque : public Array_obj<Dynamic>
 	#else
 	void PushBack(Dynamic inValue)
 	{
-		hx::EnterGCFreeZone();
-		AutoLock lock(mSemaphore);
-		hx::ExitGCFreeZone();
+		QuickLock lock(mSemaphore);
 		push(inValue);
 		mSemaphore.QSet();
 	}
 	void PushFront(Dynamic inValue)
 	{
-		hx::EnterGCFreeZone();
-		AutoLock lock(mSemaphore);
-		hx::ExitGCFreeZone();
+		QuickLock lock(mSemaphore);
 		unshift(inValue);
 		mSemaphore.QSet();
 	}
@@ -109,6 +123,14 @@ struct Deque : public Array_obj<Dynamic>
 
 	Dynamic PopFront(bool inBlock)
 	{
+		if (!inBlock)
+		{
+			QuickLock lock(mSemaphore);
+			Dynamic result = shift();
+			if (length)
+				mSemaphore.QSet();
+			return result;
+		}
 		hx::EnterGCFreeZone();
 		AutoLock lock(mSemaphore);
 		while(inBlock && !length)

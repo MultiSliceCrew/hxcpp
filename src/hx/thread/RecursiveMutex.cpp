@@ -19,6 +19,10 @@ hx::thread::RecursiveMutex_obj::RecursiveMutex_obj() : impl(new Impl())
 
 void hx::thread::RecursiveMutex_obj::acquire()
 {
+	// Telling the collector that this thread may wait takes longer than taking a free lock
+	if (impl->mutex.try_lock())
+		return;
+
 	hx::AutoGCFreeZone zone;
 
 	impl->mutex.lock();

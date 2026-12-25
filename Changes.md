@@ -1,6 +1,11 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Strings: indexOf and split look for text many bytes at a time (memchr) instead of comparing at every position. Not finding a word in 50 KB went from 83 to 0.7 microseconds, splitting 3000 lines from 215 to 83, and StringTools.replace on 50 KB from 284 to 122
+* EReg: an expression that runs often becomes machine code (PCRE2 JIT) on Windows, Linux and Android. A short match went from 1144 to 54 nanoseconds. It starts after 24 matches or 16 KB of text, so expressions used a few times cost the same as before. HXCPP_NO_PCRE_JIT turns it off, and HXCPP_PCRE_JIT turns it on for macOS, where a signed app needs the entitlement for it. iOS does not allow it
+* Numbers: floats and integers become text without printf, about 4x faster for floats, with exactly the same characters. Very big, very small and special numbers, and other float formats, still use printf
+* Threads: Mutex.acquire and Deque only tell the collector that the thread may wait when the lock is taken by another thread. A free mutex went from 95 to 18 nanoseconds and a push and pop from 157 to 53
+* Threads: on Linux, Android, macOS and iOS a wait with a time limit no longer keeps a core busy when its end falls exactly on a whole second
 * Build: joined files (HXCPP_JUMBO) are compiled with the same C++ standard as the files they join. Without it clang refused the precompiled header ("C++14 was disabled in PCH file but is currently enabled"), so on Android and macOS every joined file failed after minutes of work and all the files were compiled one by one. GCC gave no error, but compiled every joined file without the precompiled header
 * Build: when files can not share a chunk, only the ones named in the errors are compiled alone. The others are joined again, up to three times, and the log says which names clashed
 * Build: HXCPP_LINUX_CLANG compiles with clang on Linux, about 30% faster than GCC at the same optimization level, and a CXX with "clang" in its name is treated as clang

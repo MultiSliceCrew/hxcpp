@@ -7,6 +7,7 @@
 #include "hx/Hash.h"
 #include <hx/Thread.h>
 #include <locale>
+#include <cmath>
 
 using namespace hx;
 
@@ -51,11 +52,158 @@ char HX_DOUBLE_PATTERN[20] = "%.15g";
 #define HX_UINT_PATTERN "%ud"
 }
 
+static bool sDefaultFloatFormat = true;
+
 void __hxcpp_set_float_format(String inFormat)
 {
   int last = inFormat.length < 19 ? inFormat.length : 19;
   memcpy(HX_DOUBLE_PATTERN, inFormat.utf8_str(), last*sizeof(char) );
   HX_DOUBLE_PATTERN[last] = '\0';
+  sDefaultFloatFormat = !strcmp(HX_DOUBLE_PATTERN,"%.15g");
+}
+
+namespace
+{
+
+// Writes the digits of a whole number, and returns how many characters it used.
+int WriteWhole(char *outBuffer, unsigned long long inValue, bool inNegative)
+{
+   char digits[24];
+   int count = 0;
+   do
+   {
+      digits[count++] = (char)('0' + inValue%10);
+      inValue /= 10;
+   } while(inValue);
+
+   int length = 0;
+   if (inNegative)
+      outBuffer[length++] = '-';
+   while(count)
+      outBuffer[length++] = digits[--count];
+   outBuffer[length] = '\0';
+   return length;
+}
+
+int WriteSigned(char *outBuffer, long long inValue)
+{
+   return WriteWhole(outBuffer, inValue<0 ? 0ULL - (unsigned long long)inValue : (unsigned long long)inValue, inValue<0);
+}
+
+const double kPowersOfTen[] = {
+   1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18
+};
+
+// Compilers that may reorder the sums lose the error of the product, which is up to 1/16
+#if defined(__FAST_MATH__) || defined(_M_FP_FAST)
+const double kRoundingDoubt = 0.07;
+#else
+const double kRoundingDoubt = 0.000001;
+#endif
+
+// The error of the product of two doubles, so that inA*inB == product + error exactly.
+double ProductError(double inA, double inB, double inProduct)
+{
+   const double split = 134217729.0;
+   double a = split*inA;
+   double aHigh = a - (a - inA);
+   double aLow = inA - aHigh;
+   double b = split*inB;
+   double bHigh = b - (b - inB);
+   double bLow = inB - bHigh;
+   return ((aHigh*bHigh - inProduct) + aHigh*bLow + aLow*bHigh) + aLow*bLow;
+}
+
+// Writes the same text as "%.15g" for the usual sizes of number. Returns 0 for the ones that printf should do.
+int WriteDouble(char *outBuffer, double inValue)
+{
+   bool negative = inValue<0;
+   double value = negative ? -inValue : inValue;
+   // Not a number, infinity, negative zero, and what is written with an exponent
+   if (!(value<1e15) || value<1e-4)
+   {
+      if (value!=0 || std::signbit(inValue))
+         return 0;
+      outBuffer[0] = '0';
+      outBuffer[1] = '\0';
+      return 1;
+   }
+
+   unsigned long long whole = (unsigned long long)value;
+   if ((double)whole==value)
+      return WriteWhole(outBuffer, whole, negative);
+
+   // The powers of ten up to 1e22 are exact, and so is the product with its error
+   int exponent = -4;
+   while(exponent<14 && value >= (exponent<0 ? 1.0/kPowersOfTen[-exponent-1] : kPowersOfTen[exponent+1]))
+      exponent++;
+   int decimals = 14 - exponent;
+   double scale = kPowersOfTen[decimals];
+   double product = value*scale;
+   if (product>=1e15 || product<1e14)
+      return 0;
+   double error = ProductError(value, scale, product);
+   unsigned long long digits = (unsigned long long)product;
+   double rest = (product - (double)digits) + error;
+   if (rest<0)
+   {
+      digits--;
+      rest += 1;
+   }
+   // Too close to the middle to be sure which way it rounds
+   if (rest>0.5-kRoundingDoubt && rest<0.5+kRoundingDoubt)
+      return 0;
+   if (rest>0.5)
+      digits++;
+   if (digits>=1000000000000000ULL || digits<100000000000000ULL)
+      return 0;
+
+   while(decimals>0 && digits%10==0)
+   {
+      digits /= 10;
+      decimals--;
+   }
+
+   char text[24];
+   int count = WriteWhole(text, digits, false);
+   int length = 0;
+   if (negative)
+      outBuffer[length++] = '-';
+   if (count<=decimals)
+   {
+      outBuffer[length++] = '0';
+      outBuffer[length++] = '.';
+      for(int i=count;i<decimals;i++)
+         outBuffer[length++] = '0';
+      memcpy(outBuffer+length, text, count);
+      length += count;
+   }
+   else
+   {
+      int before = count-decimals;
+      memcpy(outBuffer+length, text, before);
+      length += before;
+      if (decimals)
+      {
+         outBuffer[length++] = '.';
+         memcpy(outBuffer+length, text+before, decimals);
+         length += decimals;
+      }
+   }
+   outBuffer[length] = '\0';
+   return length;
+}
+
+int FormatDouble(char *outBuffer, double inValue)
+{
+   int written = sDefaultFloatFormat ? WriteDouble(outBuffer, inValue) : 0;
+   if (written)
+      return written;
+   SPRINTF(outBuffer,100,HX_DOUBLE_PATTERN,inValue);
+   outBuffer[99]='\0';
+   return -1;
+}
+
 }
 
 // --- GC helper
@@ -866,8 +1014,8 @@ String::String(const unsigned int &inRHS)
 String::String(const cpp::CppInt32__ &inRHS)
 {
    char buf[100];
-   SPRINTF(buf,100,HX_INT_PATTERN,inRHS.mValue);
-   __s = GCStringDup(buf,-1,&length);
+   int written = WriteSigned(buf,inRHS.mValue);
+   __s = GCStringDup(buf,written,&length);
 }
 
 
@@ -875,35 +1023,31 @@ String::String(const cpp::CppInt32__ &inRHS)
 String::String(const double &inRHS)
 {
    char buf[100];
-   SPRINTF(buf,100,HX_DOUBLE_PATTERN,inRHS);
-   buf[99]='\0';
-   __s = GCStringDup(buf,-1,&length);
+   int written = FormatDouble(buf,inRHS);
+   __s = GCStringDup(buf,written,&length);
 }
 
 
 String::String(const cpp::Int64 &inRHS)
 {
    char buf[100];
-   SPRINTF(buf,100,"%lld", (long long int)inRHS);
-   buf[99]='\0';
-   __s = GCStringDup(buf,-1,&length);
+   int written = WriteSigned(buf,(long long int)inRHS);
+   __s = GCStringDup(buf,written,&length);
 }
 
 
 String::String(const cpp::UInt64 &inRHS)
 {
    char buf[100];
-   SPRINTF(buf,100,"%llu", (unsigned long long int)inRHS);
-   buf[99]='\0';
-   __s = GCStringDup(buf,-1,&length);
+   int written = WriteWhole(buf,(unsigned long long int)inRHS,false);
+   __s = GCStringDup(buf,written,&length);
 }
 
 String::String(const float &inRHS)
 {
    char buf[100];
-   SPRINTF(buf,100,HX_DOUBLE_PATTERN,inRHS);
-   buf[99]='\0';
-   __s = GCStringDup(buf,-1,&length);
+   int written = FormatDouble(buf,inRHS);
+   __s = GCStringDup(buf,written,&length);
 }
 
 String::String(const bool &inRHS)
@@ -1272,6 +1416,24 @@ String String::createPermanent(const char *inUtf8, int length)
 
 
 
+
+// Finds bytes with memchr, which looks at 16 or more of them at a time.
+static int TIndexOf(int s, const char *str, int strLen, const char *sought, int soughtLen)
+{
+   if (s<0)
+      s = 0;
+   int last = strLen - soughtLen;
+   while(s<=last)
+   {
+      const char *found = (const char *)memchr(str + s, sought[0], last - s + 1);
+      if (!found)
+         return -1;
+      if (soughtLen==1 || !memcmp(found+1, sought+1, soughtLen-1))
+         return (int)(found - str);
+      s = (int)(found - str) + 1;
+   }
+   return -1;
+}
 
 template<typename T>
 static int TIndexOf(int s, const T *str, int strLen, const T *sought, int soughtLen)
@@ -2095,15 +2257,12 @@ Array<String> String::split(const String &inDelimiter) const
    else
    #endif
    {
-      while(pos+len <=length )
-         if (!strncmp(__s+pos,inDelimiter.__s,len))
-         {
-            result->push( substr(last,pos-last) );
-            pos += len;
-            last = pos;
-         }
-         else
-            pos++;
+      while( (pos = TIndexOf(pos, __s, length, inDelimiter.__s, len)) >=0 )
+      {
+         result->push( substr(last,pos-last) );
+         pos += len;
+         last = pos;
+      }
    }
 
    result->push( substr(last,null()) );

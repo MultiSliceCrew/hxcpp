@@ -8,6 +8,11 @@
 
 #define PCRE(o)      ((pcredata*)o.mPtr)
 
+// An expression is compiled to machine code once it matched this many times, or this many characters.
+// It takes about as long as compiling the expression again, so the ones that run a few times are left alone.
+static const int kJitRuns = 24;
+static const int kJitCharacters = 16384;
+
 static void regexp_compilation_error(String pattern, int error_code, size_t error_offset) {
    PCRE2_UCHAR8 error_buffer[128];
    pcre2_get_error_message_8(error_code, error_buffer, sizeof(error_buffer));
@@ -30,8 +35,23 @@ struct pcredata : public hx::Object
    #endif
 
    unsigned int flags;
+   int runs;
+   int characters;
+   bool jit8;
+   bool jit16;
    String string;
    String expr;
+
+   pcredata() : runs(0), characters(0), jit8(false), jit16(false) { }
+
+   // Whether it is time to compile the expression to machine code
+   bool isBusy(int inLength)
+   {
+      runs++;
+      if (characters<kJitCharacters)
+         characters += inLength<kJitCharacters ? inLength : kJitCharacters;
+      return runs>=kJitRuns || characters>=kJitCharacters;
+   }
 
    void create8(pcre2_code_8 *inR, String inExpr, int inFlags)
    {
@@ -92,7 +112,16 @@ struct pcredata : public hx::Object
             match_data16 = pcre2_match_data_create_from_pattern_16(rUtf16, NULL);
          }
 
+         #ifdef SUPPORT_JIT
+         if (!jit16 && isBusy(len))
+         {
+            jit16 = true;
+            pcre2_jit_compile_16(rUtf16,PCRE2_JIT_COMPLETE);
+         }
+         #endif
          int n = pcre2_match_16(rUtf16,(PCRE2_SPTR16)string.raw_wptr(),pos+len,pos,PCRE2_NO_UTF_CHECK,match_data16,NULL);
+         if (n==PCRE2_ERROR_JIT_STACKLIMIT)
+            n = pcre2_match_16(rUtf16,(PCRE2_SPTR16)string.raw_wptr(),pos+len,pos,PCRE2_NO_UTF_CHECK|PCRE2_NO_JIT,match_data16,NULL);
          return n>=0;
       }
 
@@ -110,7 +139,18 @@ struct pcredata : public hx::Object
       }
 
       #endif
-      return pcre2_match_8(rUtf8,(PCRE2_SPTR8)string.utf8_str(),pos+len,pos,PCRE2_NO_UTF_CHECK,match_data8,NULL) >= 0;
+      #ifdef SUPPORT_JIT
+      if (!jit8 && isBusy(len))
+      {
+         jit8 = true;
+         pcre2_jit_compile_8(rUtf8,PCRE2_JIT_COMPLETE);
+      }
+      #endif
+      PCRE2_SPTR8 text = (PCRE2_SPTR8)string.utf8_str();
+      int n = pcre2_match_8(rUtf8,text,pos+len,pos,PCRE2_NO_UTF_CHECK,match_data8,NULL);
+      if (n==PCRE2_ERROR_JIT_STACKLIMIT)
+         n = pcre2_match_8(rUtf8,text,pos+len,pos,PCRE2_NO_UTF_CHECK|PCRE2_NO_JIT,match_data8,NULL);
+      return n>=0;
    }
 
    size_t* get_matches() {
