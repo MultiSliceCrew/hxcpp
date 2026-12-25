@@ -18,6 +18,8 @@ void Boot()
    #if defined(__GLIBC__) && !defined(HXCPP_KEEP_MALLOC_DEFAULTS)
    if (!getenv("MALLOC_MMAP_THRESHOLD_"))
       mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+   if (!getenv("MALLOC_TRIM_THRESHOLD_"))
+      mallopt(M_TRIM_THRESHOLD, 128 * 1024);
    #endif
 
    #ifdef HX_WINRT
