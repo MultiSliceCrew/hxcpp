@@ -1,4 +1,43 @@
 /*
+ * CRANE: MODIFIED FILE. This is library/x509_crt.c of Mbed TLS 3.6.8 (tag
+ * mbedtls-3.6.8, base revision 82e69999f91126589a28b70dd75b69fbcabe2711,
+ * https://github.com/Mbed-TLS/mbedtls), Copyright The Mbed TLS Contributors,
+ * which Crane takes under Apache-2.0 (its LICENSE: "Apache-2.0 OR
+ * GPL-2.0-or-later"), modified by the Crane authors on 2026-12-05.
+ * src/platform/kit/curl/curl_build.zig (buildMbedtls) compiles it in place
+ * of upstream's file. THIRD_PARTY_NOTICES.md names the change.
+ *
+ * What changed: X.509 path building also verifies a chain whose intermediate
+ * certificates are not in issuing order (Crane GitHub #135). Upstream looks
+ * for an untrusted parent only among the certificates AFTER the child in the
+ * provided chain (x509_crt_find_parent: child->next), so a server that sends
+ * leaf, root, cross-certificate, issuing CA (www.clarity.ms, 2026-12-05)
+ * failed with MBEDTLS_X509_BADCERT_NOT_TRUSTED though every certificate was
+ * present. When neither the trusted CAs nor child->next holds a parent,
+ * x509_crt_find_parent now searches the whole provided chain, and
+ * x509_crt_find_parent_in skips an untrusted candidate already on the path
+ * (x509_crt_is_on_path), which ends a cycle between cross-signed CAs. A
+ * chain in issuing order never reaches the new search: its result and cost
+ * are upstream's.
+ *
+ * Why: RFC 8446 4.4.2 - "all implementations SHOULD be prepared to handle
+ * potentially extraneous certificates and arbitrary orderings from any TLS
+ * version, with the exception of the end-entity certificate which MUST be
+ * first" - and the browsers, which all build from the server's certificates
+ * as an unordered pool found by issuer name: Chrome
+ * net/cert/cert_verify_proc_builtin.cc TryBuildPath over BoringSSL
+ * pki/cert_issuer_source_static.cc CertIssuerSourceStatic::SyncGetIssuersOf;
+ * Firefox security/certverifier/NSSCertDBTrustDomain.cpp FindIssuer; Safari
+ * trustd SecTrustServer.c SecPathBuilderInit over SecCertificateSource.c
+ * SecMemoryCertificateSourceCopyParents.
+ *
+ * Upstream issue: https://github.com/Mbed-TLS/mbedtls/issues/11121. Drop
+ * this file once a release Crane pins has the fix. Every patched hunk is
+ * marked "Crane patch (Mbed-TLS/mbedtls#11121)". When build.zig.zon's mbedTLS pin moves,
+ * re-base this file on the new release's library/x509_crt.c: the #error below
+ * and tests/fetch/net2_unordered_chain_test.zig fail until it is.
+ */
+/*
  *  X.509 certificate parsing and verification
  *
  *  Copyright The Mbed TLS Contributors
@@ -18,6 +57,13 @@
  */
 
 #include "common.h"
+
+/* Crane patch (Mbed-TLS/mbedtls#11121): this file is 3.6.8's (see the notice above); compiled
+ * against another release's headers it would replace that release's
+ * x509_crt.c with 3.6.8's. */
+#if MBEDTLS_VERSION_NUMBER != 0x03060800
+#error "src/platform/kit/curl/mbedtls/x509_crt.c is mbedtls-3.6.8's library/x509_crt.c with Crane's patch (Mbed-TLS/mbedtls#11121): re-base it on the release build.zig.zon pins, or drop it if that release has the fix"
+#endif
 
 #if defined(MBEDTLS_X509_CRT_PARSE_C)
 
@@ -2225,6 +2271,32 @@ static int x509_crt_check_parent(const mbedtls_x509_crt *child,
     return 0;
 }
 
+/* Crane patch (Mbed-TLS/mbedtls#11121): begin */
+/*
+ * Check whether a certificate is already on the path being built: the same
+ * certificate (by DER encoding) as one of the items of ver_chain.
+ *
+ * Return 1 if it is, 0 otherwise.
+ */
+static int x509_crt_is_on_path(const mbedtls_x509_crt *candidate,
+                               const mbedtls_x509_crt_verify_chain *ver_chain)
+{
+    unsigned i;
+
+    for (i = 0; i < ver_chain->len; i++) {
+        const mbedtls_x509_crt *on_path = ver_chain->items[i].crt;
+
+        if (candidate == on_path ||
+            (candidate->raw.len == on_path->raw.len &&
+             memcmp(candidate->raw.p, on_path->raw.p, on_path->raw.len) == 0)) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+/* Crane patch (Mbed-TLS/mbedtls#11121): end */
+
 /*
  * Find a suitable parent for child in candidates, or return NULL.
  *
@@ -2234,6 +2306,8 @@ static int x509_crt_check_parent(const mbedtls_x509_crt *child,
  *  3. for trusted roots, the signature is correct
  *     (for intermediates, the signature is checked and the result reported)
  *  4. pathlen constraints are satisfied
+ *  5. for intermediates, it is not already on the path (ver_chain), which
+ *     would make a loop (Crane patch (Mbed-TLS/mbedtls#11121))
  *
  * If there's a suitable candidate which is also time-valid, return the first
  * such. Otherwise, return the first suitable candidate (or NULL if there is
@@ -2255,6 +2329,7 @@ static int x509_crt_check_parent(const mbedtls_x509_crt *child,
  * Arguments:
  *  - [in] child: certificate for which we're looking for a parent
  *  - [in] candidates: chained list of potential parents
+ *  - [in] ver_chain: the path built so far, EE -> ... -> child (Crane patch (Mbed-TLS/mbedtls#11121))
  *  - [out] r_parent: parent found (or NULL)
  *  - [out] r_signature_is_good: 1 if child signature by parent is valid, or 0
  *  - [in] top: 1 if candidates consists of trusted roots, ie we're at the top
@@ -2271,6 +2346,7 @@ static int x509_crt_check_parent(const mbedtls_x509_crt *child,
 static int x509_crt_find_parent_in(
     mbedtls_x509_crt *child,
     mbedtls_x509_crt *candidates,
+    const mbedtls_x509_crt_verify_chain *ver_chain, /* Crane patch (Mbed-TLS/mbedtls#11121) */
     mbedtls_x509_crt **r_parent,
     int *r_signature_is_good,
     int top,
@@ -2313,6 +2389,12 @@ static int x509_crt_find_parent_in(
         /* +1 because stored max_pathlen is 1 higher that the actual value */
         if (parent->max_pathlen > 0 &&
             (size_t) parent->max_pathlen < 1 + path_cnt - self_cnt) {
+            continue;
+        }
+
+        /* Crane patch (Mbed-TLS/mbedtls#11121): an intermediate already on the path would make
+         * a loop */
+        if (!top && x509_crt_is_on_path(parent, ver_chain)) {
             continue;
         }
 
@@ -2375,10 +2457,20 @@ check_signature:
  * Searches in trusted CAs first, and return the first suitable parent found
  * (see find_parent_in() for definition of suitable).
  *
+ * Crane patch (Mbed-TLS/mbedtls#11121): then in the certificates that follow child in the
+ * provided chain, then in all of the provided chain (skipping certificates
+ * already on the path). The last search accepts a chain whose certificates
+ * are not in issuing order (RFC 8446 4.4.2). A chain in issuing order never
+ * reaches it, so its result is upstream's.
+ *
  * Arguments:
  *  - [in] child: certificate for which we're looking for a parent, followed
  *         by a chain of possible intermediates
+ *  - [in] chain: the provided chain, from the end-entity certificate
+ *         (Crane patch (Mbed-TLS/mbedtls#11121))
  *  - [in] trust_ca: list of locally trusted certificates
+ *  - [in] ver_chain: the path built so far, EE -> ... -> child
+ *         (Crane patch (Mbed-TLS/mbedtls#11121))
  *  - [out] parent: parent found (or NULL)
  *  - [out] parent_is_trusted: 1 if returned `parent` is trusted, or 0
  *  - [out] signature_is_good: 1 if child signature by parent is valid, or 0
@@ -2391,9 +2483,14 @@ check_signature:
  *  - 0 on success
  *  - MBEDTLS_ERR_ECP_IN_PROGRESS otherwise
  */
+/* Crane patch (Mbed-TLS/mbedtls#11121): begin (x509_crt_find_parent: the chain and ver_chain
+ * arguments and the third search; upstream's has two searches, trusted CAs
+ * then child->next, chosen by *parent_is_trusted) */
 static int x509_crt_find_parent(
     mbedtls_x509_crt *child,
+    mbedtls_x509_crt *chain,
     mbedtls_x509_crt *trust_ca,
+    const mbedtls_x509_crt_verify_chain *ver_chain,
     mbedtls_x509_crt **parent,
     int *parent_is_trusted,
     int *signature_is_good,
@@ -2404,43 +2501,48 @@ static int x509_crt_find_parent(
 {
     int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
     mbedtls_x509_crt *search_list;
-
-    *parent_is_trusted = 1;
+    /* 0: trusted CAs, 1: the certificates after child, 2: the whole chain */
+    int search = 0;
 
 #if defined(MBEDTLS_ECDSA_C) && defined(MBEDTLS_ECP_RESTARTABLE)
-    /* restore then clear saved state if we have some stored */
+    /* restore then clear saved state if we have some stored
+     * (parent_is_trusted holds the search in progress) */
     if (rs_ctx != NULL && rs_ctx->parent_is_trusted != -1) {
-        *parent_is_trusted = rs_ctx->parent_is_trusted;
+        search = rs_ctx->parent_is_trusted;
         rs_ctx->parent_is_trusted = -1;
     }
 #endif
 
     while (1) {
-        search_list = *parent_is_trusted ? trust_ca : child->next;
+        search_list = search == 0 ? trust_ca :
+                      search == 1 ? child->next : chain;
 
-        ret = x509_crt_find_parent_in(child, search_list,
+        ret = x509_crt_find_parent_in(child, search_list, ver_chain,
                                       parent, signature_is_good,
-                                      *parent_is_trusted,
+                                      search == 0,
                                       path_cnt, self_cnt, rs_ctx, now);
 
 #if defined(MBEDTLS_ECDSA_C) && defined(MBEDTLS_ECP_RESTARTABLE)
         if (rs_ctx != NULL && ret == MBEDTLS_ERR_ECP_IN_PROGRESS) {
             /* save state */
-            rs_ctx->parent_is_trusted = *parent_is_trusted;
+            rs_ctx->parent_is_trusted = search;
             return ret;
         }
 #else
         (void) ret;
 #endif
 
-        /* stop here if found or already in second iteration */
-        if (*parent != NULL || *parent_is_trusted == 0) {
+        /* stop here if found or already in the last search */
+        if (*parent != NULL || search == 2) {
             break;
         }
 
-        /* prepare second iteration */
-        *parent_is_trusted = 0;
+        /* prepare the next search */
+        search++;
     }
+
+    *parent_is_trusted = search == 0;
+/* Crane patch (Mbed-TLS/mbedtls#11121): end */
 
     /* extra precaution against mistakes in the caller */
     if (*parent == NULL) {
@@ -2637,7 +2739,9 @@ find_parent:
         }
 
         /* Look for a parent in trusted CAs or up the chain */
-        ret = x509_crt_find_parent(child, cur_trust_ca, &parent,
+        /* Crane patch (Mbed-TLS/mbedtls#11121): the provided chain (crt) and ver_chain */
+        ret = x509_crt_find_parent(child, crt, cur_trust_ca, ver_chain,
+                                   &parent,
                                    &parent_is_trusted, &signature_is_good,
                                    ver_chain->len - 1, self_cnt, rs_ctx,
                                    &now);
