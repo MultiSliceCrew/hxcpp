@@ -16,6 +16,12 @@
 #include <pthread.h>
 #include <sys/qos.h>
 #include <sys/sysctl.h>
+#elif defined(HX_ANDROID) || defined(HX_LINUX)
+#include <pthread.h>
+#include <sched.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 
 #ifdef __EMSCRIPTEN__
@@ -206,7 +212,7 @@ static bool sGcVerifyGenerational = false;
 #if HX_HAS_ATOMIC && (HXCPP_GC_DEBUG_LEVEL==0) && !defined(HXCPP_GC_VERIFY) && !defined(__EMSCRIPTEN__)
   #if defined(HXCPP_GC_THREADS)
   enum { MAX_GC_THREADS = HXCPP_GC_THREADS < 1 ? 1 : HXCPP_GC_THREADS > 8 ? 8 : HXCPP_GC_THREADS };
-  #elif defined(__APPLE__) || defined(HX_WINDOWS) || defined(HX_LINUX)
+  #elif defined(__APPLE__) || defined(HX_WINDOWS) || defined(HX_LINUX) || defined(HX_ANDROID)
   enum { MAX_GC_THREADS = 4 };
   #else
   enum { MAX_GC_THREADS = 2 };
@@ -632,6 +638,55 @@ enum ThreadPoolJob
 
 int sgThreadCount = 0;
 
+#if defined(HX_ANDROID) || defined(HX_LINUX)
+static int GetFastCores(cpu_set_t *outSet)
+{
+   int cores = (int)std::thread::hardware_concurrency();
+   if (cores<4 || cores>CPU_SETSIZE)
+      return 0;
+   static const char *names[] = { "cpu_capacity", "cpufreq/cpuinfo_max_freq" };
+   for(int n=0;n<2;n++)
+   {
+      std::vector<int> values(cores);
+      int low = 0;
+      int high = 0;
+      for(int i=0;i<cores;i++)
+      {
+         char path[96];
+         snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu%d/%s",i,names[n]);
+         FILE *file = fopen(path,"r");
+         int value = 0;
+         if (file)
+         {
+            if (fscanf(file,"%d",&value)!=1)
+               value = 0;
+            fclose(file);
+         }
+         values[i] = value;
+         if (value>0)
+         {
+            low = low==0 ? value : std::min(low,value);
+            high = std::max(high,value);
+         }
+      }
+      if (low<=0 || high-low<high/20)
+         continue;
+      int count = 0;
+      if (outSet)
+         CPU_ZERO(outSet);
+      for(int i=0;i<cores;i++)
+         if (values[i]-low>=high/20)
+         {
+            count++;
+            if (outSet)
+               CPU_SET(i,outSet);
+         }
+      return count>=2 ? count : 0;
+   }
+   return 0;
+}
+#endif
+
 static int GetGcThreadLimit()
 {
    #if defined(__APPLE__) && !defined(HXCPP_GC_THREADS)
@@ -649,8 +704,21 @@ static int GetGcThreadLimit()
       limit = std::min((int)MAX_GC_THREADS, std::max(fast, 2));
    }
    return limit;
-   #else
+   #elif defined(HXCPP_GC_THREADS) || defined(__EMSCRIPTEN__)
    return MAX_GC_THREADS;
+   #else
+   static int limit = 0;
+   if (limit==0)
+   {
+      int cores = (int)std::thread::hardware_concurrency();
+      #if defined(HX_ANDROID) || defined(HX_LINUX)
+      int fast = GetFastCores(0);
+      if (fast>0)
+         cores = fast;
+      #endif
+      limit = std::min((int)MAX_GC_THREADS, std::max(cores, 2));
+   }
+   return limit;
    #endif
 }
 
@@ -4593,6 +4661,14 @@ public:
       #if defined(__APPLE__)
       pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
       pthread_setname_np("hxcpp GC");
+      #elif defined(HX_ANDROID) || defined(HX_LINUX)
+      pthread_setname_np(pthread_self(),"hxcpp GC");
+      cpu_set_t fast;
+      if (GetFastCores(&fast)>0)
+         sched_setaffinity(0,sizeof(fast),&fast);
+      setpriority(PRIO_PROCESS,(id_t)syscall(SYS_gettid),-8);
+      #elif defined(HX_WINDOWS) && !defined(HX_WINRT)
+      SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
       #endif
       sGlobalAlloc->ThreadLoop((int)(size_t)inInfo);
    }

@@ -9,6 +9,32 @@ enum abstract ThreadQos(Int) to Int
    var Background = 0;
 }
 
+/**
+   What a thread is for, to choose where and when the system runs it.
+**/
+enum abstract ThreadRole(Int) to Int
+{
+   /**
+      The thread that makes the frames. It goes first and stays on the fast cores.
+   **/
+   var Main = 0;
+
+   /**
+      A thread that a frame waits for, like the ones that mix sound.
+   **/
+   var FrameHelper = 1;
+
+   /**
+      A thread that does work someone is waiting for, like a loading screen.
+   **/
+   var Worker = 2;
+
+   /**
+      A thread that must not be noticed. It leaves the fastest cores to the main thread and saves battery.
+   **/
+   var Background = 3;
+}
+
 #if cpp
 @:cppFileCode('
 #if defined(_WIN32)
@@ -274,6 +300,55 @@ static bool hxcpp_cpu_set_realtime(double period, double computation, double lim
 #endif
 }
 
+static int hxcpp_cpu_capacity(int core)
+{
+#if defined(__APPLE__) || defined(_WIN32)
+   return 0;
+#else
+   char path[128];
+   snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpu_capacity", core);
+   FILE *file = fopen(path, "r");
+   if (!file) return 0;
+   int value = 0;
+   if (fscanf(file, "%d", &value) != 1) value = 0;
+   fclose(file);
+   return value;
+#endif
+}
+
+static int hxcpp_cpu_limit_freq(int core)
+{
+#if defined(_WIN32) || defined(__APPLE__)
+   return 0;
+#else
+   char path[128];
+   snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", core);
+   FILE *file = fopen(path, "r");
+   if (!file) return 0;
+   int value = 0;
+   if (fscanf(file, "%d", &value) != 1) value = 0;
+   fclose(file);
+   return value;
+#endif
+}
+
+static bool hxcpp_cpu_save_power(int mode)
+{
+#if defined(_WIN32) && !defined(HX_WINRT)
+   struct ThrottlingState { ULONG version; ULONG controlMask; ULONG stateMask; };
+   typedef BOOL (WINAPI *SetInformation)(HANDLE, int, LPVOID, DWORD);
+   static SetInformation setInformation = (SetInformation)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetThreadInformation");
+   if (!setInformation) return false;
+   ThrottlingState state;
+   state.version = 1;
+   state.controlMask = mode < 0 ? 0 : 1;
+   state.stateMask = mode > 0 ? 1 : 0;
+   return setInformation(GetCurrentThread(), 3, &state, sizeof(state)) != 0;
+#else
+   return false;
+#endif
+}
+
 static bool hxcpp_cpu_set_nice(int value)
 {
 #if defined(_WIN32)
@@ -379,6 +454,94 @@ class Cpu
          else high |= 1 << (core - 32);
       }
       return untyped __cpp__('hxcpp_cpu_pin({0}, {1})', low, high);
+   }
+
+   /**
+      How strong each core is compared to the best one, from 0 to 1. Cores that run at the same speed but do less work in it
+      count as weaker when the system tells it.
+   **/
+   public static function strengths():Array<Float>
+   {
+      var values:Array<Float> = [for (core in 0...cores) capacityOf(core)];
+      var best = 0.0;
+      for (value in values)
+         if (value > best) best = value;
+      if (best <= 0)
+      {
+         values = [for (value in frequencies()) value];
+         for (value in values)
+            if (value > best) best = value;
+      }
+      return [for (value in values) best <= 0 || value <= 0 ? 1 : value / best];
+   }
+
+   static function capacityOf(core:Int):Float
+   {
+      return untyped __cpp__('(double)hxcpp_cpu_capacity({0})', core);
+   }
+
+   /**
+      The cores in groups of the same strength, the strongest first.
+   **/
+   public static function clusters():Array<Array<Int>>
+   {
+      if (clusterList != null) return clusterList;
+      var strength = strengths();
+      var order = [for (core in 0...strength.length) core];
+      order.sort(function(a, b) return strength[a] == strength[b] ? a - b : (strength[a] > strength[b] ? -1 : 1));
+      var result:Array<Array<Int>> = [];
+      var last = -1.0;
+      for (core in order)
+      {
+         if (last < 0 || last - strength[core] > 0.04) result.push([]);
+         result[result.length - 1].push(core);
+         last = strength[core];
+      }
+      return clusterList = result;
+   }
+
+   static var clusterList:Array<Array<Int>> = null;
+
+   /**
+      How much of its speed the system lets the strongest core use now, from 0 to 1. It goes down when the device is hot.
+   **/
+   public static function speedLimit():Float
+   {
+      var core = clusters()[0][0];
+      var most = maxFrequency(core);
+      var limit:Int = untyped __cpp__('hxcpp_cpu_limit_freq({0})', core);
+      return most <= 0 || limit <= 0 ? 1 : Math.min(1, limit / most);
+   }
+
+   /**
+      Tells the system what the current thread is for.
+      @param keepCores Leaves the choice of the cores to the system, for devices that are already told how long the frames take.
+   **/
+   public static function setRole(role:ThreadRole, keepCores:Bool = false):Bool
+   {
+      untyped __cpp__('hxcpp_cpu_save_power({0})', role == Background ? 1 : (role == Worker ? -1 : 0));
+      var done = setQos(switch (role)
+      {
+         case Main: UserInteractive;
+         case FrameHelper: UserInitiated;
+         case Worker: Normal;
+         default: Utility;
+      });
+      if (keepCores || untyped __cpp__('hxcpp_cpu_level_count(0) >= 0')) return done;
+      var groups = clusters();
+      if (groups.length < 2) return done;
+      var chosen = new Array<Int>();
+      switch (role)
+      {
+         case Main, FrameHelper:
+            for (index in 0...groups.length - 1) chosen = chosen.concat(groups[index]);
+            if (chosen.length < 2) chosen = [];
+         case Background:
+            for (index in 1...groups.length) chosen = chosen.concat(groups[index]);
+         default:
+      }
+      if (chosen.length == 0) return unpin() || done;
+      return pinCurrentThread(chosen) || done;
    }
 
    public static function pinToFastCores():Bool

@@ -507,7 +507,7 @@ class Compiler
          {
             if (inFile.mParts!=null && BuildTool.threadExitCode == 0)
             {
-               if (ProcessManager.runProcessThreaded(exe, args, null, true)!=0 && BuildTool.threadExitCode == 0)
+               if (ProcessManager.runStubborn(exe, args, null)!=0 && BuildTool.threadExitCode == 0)
                {
                   inFile.mClashed = true;
                   inFile.mClashText = ProcessManager.takeFailure();
@@ -531,7 +531,7 @@ class Compiler
          }
          else
          {
-            var result = inFile.mParts!=null ? ProcessManager.runProcessThreaded(exe, args, null, true) : ProcessManager.runCompileProcess(exe, args, null);
+            var result = inFile.mParts!=null ? ProcessManager.runStubborn(exe, args, null) : ProcessManager.runCompileProcess(exe, args, null);
             cleanTmp(tmpFile);
             if (result!=0 && inFile.mParts!=null)
             {

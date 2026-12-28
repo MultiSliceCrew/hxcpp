@@ -340,7 +340,7 @@ class ProcessManager
             }
          }
          
-         result = process.exitCode();
+         result = exitCodeOf(process);
          process.close();
          
          //if (result == 0)
@@ -376,7 +376,22 @@ class ProcessManager
    // This function will return 0 on success, or non-zero error code
    static var lastFailure = new sys.thread.Tls<String>();
    static var retryLock = new sys.thread.Mutex();
-   public static var compileRetries = 1;
+   public static var compileRetries = 2;
+
+   static inline var STOPPED = 137;
+
+   static function exitCodeOf(process:Process):Int
+   {
+      try
+      {
+         return process.exitCode();
+      }
+      catch(e:Dynamic)
+      {
+         var signal = ~/signal ([0-9]+)/;
+         return signal.match(Std.string(e)) ? 128 + Std.parseInt(signal.matched(1)) : STOPPED;
+      }
+   }
 
    static var transientPatterns = [
       ~/Killed signal terminated program/i,
@@ -408,28 +423,29 @@ class ProcessManager
 
    public static function runCompileProcess(command:String, args:Array<String>, inText:String = null):Int
    {
+      var code = runStubborn(command, args, inText);
+      if (code != 0)
+         reportFailure(command, args, takeFailure());
+      return code;
+   }
+
+   /**
+      Runs a compiler, again and on its own when the system stops it for lack of memory. A failure is not reported: its text
+      is what takeFailure returns.
+   **/
+   public static function runStubborn(command:String, args:Array<String>, inText:String = null):Int
+   {
       var attempt = 0;
-      while(true)
+      var code = runProcessThreaded(command, args, inText, true);
+      while(code != 0 && attempt < compileRetries && BuildTool.threadExitCode == 0 && isTransientFailure(code, lastFailure.value))
       {
-         var quiet = attempt < compileRetries;
-         var code = attempt == 0 ? runProcessThreaded(command, args, inText, quiet) : runRetry(command, args, inText, quiet);
-         if (code == 0 || !quiet)
-            return code;
-
-         var text = lastFailure.value;
-         lastFailure.value = null;
-         if (BuildTool.threadExitCode != 0 || !isTransientFailure(code, text))
-         {
-            reportFailure(command, args, text);
-            return code;
-         }
-
          attempt++;
          Log.lock();
-         Log.info('${Log.YELLOW}The compiler was stopped, likely out of memory. Retrying alone (attempt $attempt of $compileRetries)${Log.NORMAL}');
+         Log.info('${Log.YELLOW}The compiler was stopped, likely out of memory. Trying again on its own (attempt $attempt of $compileRetries)${Log.NORMAL}');
          Log.unlock();
+         code = runRetry(command, args, inText, true);
       }
-      return -1;
+      return code;
    }
 
    public static function takeFailure():String
@@ -566,7 +582,7 @@ class ProcessManager
 
       var errOut:Array<String> = Thread.readMessage(true);
       
-      var code = process.exitCode();
+      var code = exitCodeOf(process);
       process.close();
       
       if (code != 0)

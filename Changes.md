@@ -1,6 +1,9 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Build: a compiler that the system stops for lack of memory runs again on its own, up to twice, also when it was compiling joined files. Clang does its work inside the process that gets stopped, and that ended the compile thread without an error: the build went on without the file and failed much later, in the link step, with "no such file or directory"
+* GC: on phones and computers with strong and weak cores, the threads that help the collector stay on the strong ones, because the main thread waits for them. Android uses up to 4 of them when there are enough strong cores, it was always 2, and a computer with 2 cores no longer starts 4
+* Cpu: added setRole(Main, FrameHelper, Worker or Background), which gives the current thread the priority, cores and power saving for what it does on each system, clusters() and strengths() to know which cores are stronger, and speedLimit(), which goes down when a hot device slows its processor
 * Zip: haxe.zip.Compress and Uncompress count the bytes of each execute call again, not the ones since the stream opened. Unpacking anything bigger than the buffer (64 KB in Uncompress.run) failed with OutsideBounds
 * Strings: indexOf and split look for text many bytes at a time (memchr) instead of comparing at every position. Not finding a word in 50 KB went from 83 to 0.7 microseconds, splitting 3000 lines from 215 to 83, and StringTools.replace on 50 KB from 284 to 122
 * EReg: an expression that runs often becomes machine code (PCRE2 JIT) on Windows, Linux and Android. A short match went from 1144 to 54 nanoseconds. It starts after 24 matches or 16 KB of text, so expressions used a few times cost the same as before. HXCPP_NO_PCRE_JIT turns it off, and HXCPP_PCRE_JIT turns it on for macOS, where a signed app needs the entitlement for it. iOS does not allow it
