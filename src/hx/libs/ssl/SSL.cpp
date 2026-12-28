@@ -874,7 +874,7 @@ Array<unsigned char> _hx_ssl_dgst_make( Array<unsigned char> buf, String alg ){
 Array<unsigned char> _hx_ssl_dgst_sign( Array<unsigned char> buf, Dynamic hpkey, String alg ){
 	int r = -1;
 	size_t olen = 0;
-	unsigned char hash[32];
+	unsigned char hash[MBEDTLS_MD_MAX_SIZE];
 	sslpkey *pk = val_pkey(hpkey);
 
    hx::strbuf ubuf;
@@ -897,7 +897,7 @@ Array<unsigned char> _hx_ssl_dgst_sign( Array<unsigned char> buf, Dynamic hpkey,
 bool _hx_ssl_dgst_verify( Array<unsigned char> buf, Array<unsigned char> sign, Dynamic hpkey, String alg ){
 	const mbedtls_md_info_t *md;
 	int r = -1;
-	unsigned char hash[32];
+	unsigned char hash[MBEDTLS_MD_MAX_SIZE];
 	sslpkey *pk = val_pkey(hpkey);
 
    hx::strbuf ubuf;
