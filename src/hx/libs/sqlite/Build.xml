@@ -11,6 +11,7 @@
   <cache value="true" asLibrary="true" />
 
   <compilerflag value="-I${SQLITE_DIR}"/>
+  <compilerflag value="-DHAVE_GETHOSTUUID=0" unless="macos"/>
 
   <file name="Sqlite.cpp"/>
 
