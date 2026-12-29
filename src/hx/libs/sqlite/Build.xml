@@ -11,6 +11,7 @@
   <cache value="true" asLibrary="true" />
 
   <compilerflag value="-I${SQLITE_DIR}"/>
+  <compilerflag value="-DHAVE_GETHOSTUUID=0" unless="macos"/>
 
   <compilerflag value="-DSQLITE_OMIT_WAL" if="nx"/>
   <compilerflag value="-DSQLITE_OMIT_LOAD_EXTENSION" if="nx"/>
