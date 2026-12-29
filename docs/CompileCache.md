@@ -17,6 +17,8 @@ Keeping the path short can help in some border-line cases with some compilers wh
 The cache size defaults to 1 Gig.  For many cases, this is big enough.  However, on large projects, with several architectures and lots of debug information, this default can lead to "cache churn" where some files are evicted from the cache, even though they are likely to be used again.  Increasing the number of mega-bytes allocated to the cache can help here.
 
 ### Using The Cache
+Groups without a `cache` entry use the cache too. The headers that each file includes are searched in the folders given with `-I`, and the content of every header found is part of the key of the object, so changing one recompiles only the files that use it. When the name of a header comes from a macro (`#include CONFIG_FILE`), all the headers of those folders count. `<cache value="false" />` leaves a group out, and `HXCPP_NO_AUTO_CACHE` turns this off for the whole build. Groups with a precompiled header still need the entry.
+
 To use the cashe with your own libraries, the files group should have 'cache' entry to tell hxcpp that you have considered dependency issues when designing the group.
 
   ```xml

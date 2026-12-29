@@ -32,6 +32,7 @@ class File
    public var mParts:Array<File>;
    public var mClashed:Bool;
    public var mClashText:String;
+   public var mIncludeHash:String;
    static public var mDependMutex = new Mutex();
 
    public function new(inName:String, inGroup:FileGroup)
@@ -99,7 +100,15 @@ class File
       mDependHash = "";
       for(depend in mDepends)
          mDependHash += getFileHash(depend,localCache);
+      if (mIncludeHash!=null)
+         mDependHash += mIncludeHash;
       mDependHash = haxe.crypto.Md5.encode(mDependHash);
+   }
+
+   public function scanIncludes(inArgs:Array<String>)
+   {
+      if (FileSystem.exists(mDir + mName))
+         mIncludeHash = IncludeScanner.forArgs(inArgs).hash(mDir + mName);
    }
 
    public static function trackUsed(inPath:String)

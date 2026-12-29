@@ -455,6 +455,9 @@ class BuildTool
       var baseDir = Sys.getCwd();
       for(group in target.mFileGroups)
       {
+         if (CompileCache.hasCache && !mDefines.exists("HXCPP_NO_AUTO_CACHE"))
+            group.enableAutoCache();
+
          var useCache = CompileCache.hasCache && group.mUseCache;
          if (!useCache && group.mUseCache)
             Log.v("Ignoring compiler cache because HXCPP_COMPILE_CACHE is not valid.");
@@ -485,6 +488,9 @@ class BuildTool
          if (useCache)
          {
             Profile.push("compute hash");
+            if (group.mAutoCache)
+               for(file in group.mFiles)
+                  file.scanIncludes(mCompiler.getArgs(file));
             if (useCache && group.hasFiles() && threadPool!=null)
             {
                Log.initMultiThreaded();
@@ -512,13 +518,17 @@ class BuildTool
          }
 
 
+         var inPlace = cached && mCompiler.useCacheInPlace;
+         var oldPchStamp = inPlace ? mCompiler.getPchTimeStamp(group) : null;
+         var reused = new Map<String,File>();
          for(file in group.mFiles)
          {
             var obj_name = mCompiler.getCachedObjName(file);
             groupObjs.push(obj_name);
-            var outOfDate = groupIsOutOfDate || !CompileCache.checkObject(obj_name, mCompiler.mExt) || file.isOutOfDate(obj_name, dependDebug);
+            var outOfDate = groupIsOutOfDate || (inPlace ? !mCompiler.canReuse(file, obj_name, oldPchStamp) :
+               !CompileCache.checkObject(obj_name, mCompiler.mExt) || file.isOutOfDate(obj_name, dependDebug));
             if (!outOfDate && CompileCache.hasCache)
-               CompileCache.countReused();
+               reused.set(obj_name, file);
             if (outOfDate)
             {
                if (dependDebug!=null)
@@ -536,15 +546,25 @@ class BuildTool
          }
 
          var pchStamp:Null<Float> = null;
-         if (group.mPrecompiledHeader!="")
+         if (group.mPrecompiledHeader!="" && (someCompiled || !cached || mCompiler.needsPchObj()))
          {
             Profile.push("pch");
 
-            var obj = mCompiler.precompile(group,cached || to_be_compiled.length==0);
+            var obj = mCompiler.precompile(group,cached || to_be_compiled.length==0,someCompiled);
             if (obj!=null)
             {
                pchStamp = FileSystem.stat(obj).mtime.getTime();
                groupObjs.push(obj);
+               if (inPlace && pchStamp!=oldPchStamp)
+               {
+                  for(name in [for(key in reused.keys()) key])
+                     if (!mCompiler.canReuse(reused.get(name), name, pchStamp))
+                     {
+                        to_be_compiled.push(reused.get(name));
+                        reused.remove(name);
+                     }
+                  sortLargestFirst(to_be_compiled);
+               }
 
                /*
                for(i in 0...group.mFiles.length)
@@ -568,6 +588,12 @@ class BuildTool
                */
             }
             Profile.pop();
+         }
+
+         for(name in reused.keys())
+         {
+            CompileCache.countReused();
+            CompileCache.markUsed(name);
          }
 
          if (group.mConfig!="")
@@ -1190,6 +1216,7 @@ class BuildTool
                case "section" : createFileGroup(el,group,inName,inForceRelative,null);
                case "cache" :
                   group.mUseCache = parseBool( substitute(el.att.value) );
+                  group.mCacheSet = true;
                   if (el.has.project)
                      group.mCacheProject = substitute(el.att.project);
                   if (el.has.asLibrary)

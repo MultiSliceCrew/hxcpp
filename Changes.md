@@ -1,6 +1,11 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Build: with HXCPP_COMPILE_CACHE every group of files uses the compile cache, not only the ones with a `<cache>` in their build file. Native libraries (quickjs, luau, miniaudio, SDL, harfbuzz and so on) were compiled again in every clean build. The headers that each file includes are followed and their content is part of its key, so changing a header recompiles only the files that use it. `<cache value="false" />` leaves a group out and HXCPP_NO_AUTO_CACHE turns it off for the whole build
+* Build: "Compiling group" counts only the files that need the compiler, and a group that is complete in the cache does not create its precompiled header
+* Windows: objects from a restored cache are reused when its precompiled header (.pch) is there too. Before using a restored one, a tiny file is compiled with it, and if the compiler refuses it the header and the objects that depend on it are made again
+* Windows: fixed "cannot convert argument 3 to const size_t" in String.cpp
+* SSL: mbedtls 3.6.8, which adds TLS 1.3 and fixes SHA-384 and SHA-512 signatures and certificate chains sent out of order, from FunkinCrew/hxcpp. Nintendo Switch support was brought to the new version
 * Build: a compiler that the system stops for lack of memory runs again on its own, up to twice, also when it was compiling joined files. Clang does its work inside the process that gets stopped, and that ended the compile thread without an error: the build went on without the file and failed much later, in the link step, with "no such file or directory"
 * GC: on phones and computers with strong and weak cores, the threads that help the collector stay on the strong ones, because the main thread waits for them. Android uses up to 4 of them when there are enough strong cores, it was always 2, and a computer with 2 cores no longer starts 4
 * Cpu: added setRole(Main, FrameHelper, Worker or Background), which gives the current thread the priority, cores and power saving for what it does on each system, clusters() and strengths() to know which cores are stronger, and speedLimit(), which goes down when a hot device slows its processor

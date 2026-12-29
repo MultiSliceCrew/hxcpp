@@ -394,27 +394,13 @@ class Compiler
             obj_name = cacheName;
          }
 
-         if (FileSystem.exists(cacheName) && (isRc || CompileCache.checkObject(cacheName, mExt)))
+         if (canReuse(inFile, cacheName, pchTimeStamp))
          {
-            var newer = true;
-            if (pchTimeStamp!=null || inFile.mGroup.mRespectTimestamp)
-            {
-               var time = FileSystem.stat(cacheName).mtime.getTime();
-
-               if (pchTimeStamp!=null)
-                  newer = time>=pchTimeStamp;
-               if (inFile.mGroup.mRespectTimestamp)
-                  newer = newer && time>= FileSystem.stat(inFile.mDir + "/" + inFile.mName).mtime.getTime();
-            }
-            if (newer)
-            {
-               //Log.info(""," copy cache for " + obj_name );
-               if (!useCacheInPlace)
-                  sys.io.File.copy(cacheName, obj_name);
-               found = true;
-               CompileCache.countReused();
-               CompileCache.markUsed(cacheName);
-            }
+            if (!useCacheInPlace)
+               sys.io.File.copy(cacheName, obj_name);
+            found = true;
+            CompileCache.countReused();
+            CompileCache.markUsed(cacheName);
          }
       }
 
@@ -634,17 +620,13 @@ class Compiler
    function getHashedName(inFile:File, args:Array<String>)
    {
       var sourceName = inFile.mDir + inFile.mName;
+      if (!FileSystem.exists(sourceName))
+         Log.error('Could not find source file "$sourceName"');
       var contents = sys.io.File.getContent(sourceName);
-      if (contents!="")
-      {
-         var md5 = Md5.encode(contents + args.join(" ") +
-             inFile.mGroup.mDependHash + mCompilerVersion + inFile.mDependHash +
-             inFile.getUsedHash(inFile.mGroup.mUsedDepends) );
-         return CompileCache.getCacheName(inFile.getCacheProject(),md5,mExt);
-      }
-      else
-         throw "Unkown source contents " + sourceName;
-      return "";
+      var md5 = Md5.encode(contents + args.join(" ") +
+          inFile.mGroup.mDependHash + mCompilerVersion + inFile.mDependHash +
+          inFile.getUsedHash(inFile.mGroup.mUsedDepends) );
+      return CompileCache.getCacheName(inFile.getCacheProject(),md5,mExt);
    }
 
    public function getCacheString(inFile:File)
@@ -667,6 +649,38 @@ class Compiler
    public function needsPchObj()
    {
       return mPCH == "msvc";
+   }
+
+   public function canReuse(inFile:File, inCacheName:String, inPchTimeStamp:Null<Float>):Bool
+   {
+      if (!FileSystem.exists(inCacheName))
+         return false;
+      var isRc = mRcExe!=null && inFile.isResource();
+      if (!isRc && !CompileCache.checkObject(inCacheName, mExt))
+         return false;
+      if (inPchTimeStamp==null && !inFile.mGroup.mRespectTimestamp)
+         return true;
+      var time = FileSystem.stat(inCacheName).mtime.getTime();
+      if (inPchTimeStamp!=null && time<inPchTimeStamp)
+         return false;
+      return !inFile.mGroup.mRespectTimestamp ||
+         time>=FileSystem.stat(inFile.mDir + "/" + inFile.mName).mtime.getTime();
+   }
+
+   public function getPchTimeStamp(inGroup:FileGroup):Null<Float>
+   {
+      if (!needsPchObj() || !inGroup.isPrecompiled())
+         return null;
+      var base = getPchDir(inGroup) + "/" + inGroup.getPchName();
+      if (!FileSystem.exists(base + mPCHExt) || !FileSystem.exists(base + mExt))
+         return Math.POSITIVE_INFINITY;
+      return FileSystem.stat(base + mExt).mtime.getTime();
+   }
+
+   function markPchUsed(inDir:String, inFile:String)
+   {
+      for(ext in [mPCHExt, mExt, ".cpp"])
+         CompileCache.markUsed(PathManager.combine(inDir, inFile + ext));
    }
 
 /*
@@ -721,7 +735,25 @@ class Compiler
       return CompileCache.getPchDir(inGroup.getCacheProject(),md5);
    }
 
-   public function precompile(inGroup:FileGroup, inReuseIfPossible:Bool)
+   function pchWorks(inGroup:FileGroup, inDir:String, inFile:String):Bool
+   {
+      var probe = PathManager.combine(inDir, inFile + "-probe");
+      var args = getPchCompileFlags(inGroup).concat(mPCHFlags);
+      addStandard(Cxx, inGroup, args);
+      sys.io.File.saveContent(probe + ".cpp", "#include <" + inGroup.mPrecompiledHeader + ".h>\n");
+      args.push(mPCHUse + inGroup.mPrecompiledHeader + ".h");
+      args.push(probe + ".cpp");
+      args.push(mPCHFilename + inDir + "/" + inFile + mPCHExt);
+      args.push(mOutFlag + probe + mExt);
+      var works = ProcessManager.runStubborn(mExe, args, null)==0;
+      if (!works)
+         Log.v("Precompiled header can not be used: " + ProcessManager.takeFailure());
+      cleanTmp(probe + ".cpp");
+      cleanTmp(probe + mExt);
+      return works;
+   }
+
+   public function precompile(inGroup:FileGroup, inReuseIfPossible:Bool, inSomeCompiled:Bool)
    {
       // header will be like "hxcpp" or "wx/wx"
       var header = inGroup.mPrecompiledHeader;
@@ -741,8 +773,13 @@ class Compiler
       {
           // No obj needed for gcc
           var obj = mPCH=="msvc" ? PathManager.combine(dir, file + mExt) : null;
-          if (FileSystem.exists(pch_name) && (obj==null || FileSystem.exists(obj)) )
+          if (FileSystem.exists(pch_name) && (obj==null || FileSystem.exists(obj)) &&
+              (obj==null || !inSomeCompiled || !inGroup.isCached() || pchWorks(inGroup, dir, file)) )
+          {
+             if (inGroup.isCached())
+                markPchUsed(dir, file);
              return obj;
+          }
       }
 
       args = args.concat( mPCHFlags );
@@ -799,6 +836,9 @@ class Compiler
          Log.error("Could not create PCH");
          //throw "Error creating pch: " + result + " - build cancelled";
       }
+
+      if (inGroup.isCached())
+         markPchUsed(dir, file);
 
       if (mPCH == "msvc")
          return  PathManager.combine(dir, file + mExt);

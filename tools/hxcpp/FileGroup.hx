@@ -22,6 +22,8 @@ class FileGroup
    public var mAddTwice:Bool;
    public var mSetImportDir:Bool;
    public var mUseCache:Bool;
+   public var mCacheSet:Bool;
+   public var mAutoCache:Bool;
    public var mRespectTimestamp:Bool;
    public var mCacheProject:String;
    public var mTags:String;
@@ -58,6 +60,8 @@ class FileGroup
       mAddTwice = false;
       mSetImportDir = inSetImportDir;
       mUseCache = false;
+      mCacheSet = false;
+      mAutoCache = false;
       mRespectTimestamp = false;
       mCacheProject = "";
       mNvcc = false;
@@ -287,6 +291,19 @@ class FileGroup
    }
 
    public function isCached() return CompileCache.hasCache && mUseCache;
+
+   public function enableAutoCache()
+   {
+      if (mUseCache || mCacheSet || mNvcc || isPrecompiled() || !hasFiles())
+         return;
+      for(file in mFiles)
+         if (file.isResource() || file.isAsm() || file.mEmbedName!=null)
+            return;
+      mUseCache = true;
+      mAutoCache = true;
+      if (mCacheProject=="")
+         mCacheProject = ~/[^A-Za-z0-9_.-]/g.replace(mId, "_");
+   }
 
    public function preBuild()
    {

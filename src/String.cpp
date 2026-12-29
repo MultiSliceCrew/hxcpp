@@ -199,7 +199,7 @@ int FormatDouble(char *outBuffer, double inValue)
    int written = sDefaultFloatFormat ? WriteDouble(outBuffer, inValue) : 0;
    if (written)
       return written;
-   SPRINTF(outBuffer,100,HX_DOUBLE_PATTERN,inValue);
+   snprintf(outBuffer,100,HX_DOUBLE_PATTERN,inValue);
    outBuffer[99]='\0';
    return -1;
 }
