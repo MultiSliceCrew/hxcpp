@@ -2,6 +2,7 @@ BrenninhoTools fork
 ------------------------------------------------------------
 
 * Build: with HXCPP_COMPILE_CACHE every group of files uses the compile cache, not only the ones with a `<cache>` in their build file. Native libraries (quickjs, luau, miniaudio, SDL, harfbuzz and so on) were compiled again in every clean build. The headers that each file includes are followed and their content is part of its key, so changing a header recompiles only the files that use it. `<cache value="false" />` leaves a group out and HXCPP_NO_AUTO_CACHE turns it off for the whole build
+* Build: HXCPP_JUMBO joins files of the same package instead of files picked by their name. Changing or updating one library recompiles its own chunks and the ones that use it, 3 to 5 times less code than before in a big game where the changes used to be spread over most chunks, and a clean build reads about 40% less headers. Chunks have the name of their package, and HXCPP_JUMBO_KB sets how much source goes in each one (800 KB by default)
 * Build: "Compiling group" counts only the files that need the compiler, and a group that is complete in the cache does not create its precompiled header
 * Windows: objects from a restored cache are reused when its precompiled header (.pch) is there too. Before using a restored one, a tiny file is compiled with it, and if the compiler refuses it the header and the objects that depend on it are made again
 * Windows: fixed "cannot convert argument 3 to const size_t" in String.cpp

@@ -33,6 +33,7 @@ class File
    public var mClashed:Bool;
    public var mClashText:String;
    public var mIncludeHash:String;
+   var mSize:Null<Float>;
    static public var mDependMutex = new Mutex();
 
    public function new(inName:String, inGroup:FileGroup)
@@ -60,14 +61,18 @@ class File
             total += part.getSize();
          return total;
       }
-      try
+      if (mSize==null)
       {
-         return FileSystem.stat(mDir + mName).size;
+         try
+         {
+            mSize = FileSystem.stat(mDir + mName).size;
+         }
+         catch(e:Dynamic)
+         {
+            return 0;
+         }
       }
-      catch(e:Dynamic)
-      {
-         return 0;
-      }
+      return mSize;
    }
 
    inline public function getCacheProject() return mGroup.getCacheProject();

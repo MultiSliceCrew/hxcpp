@@ -1687,36 +1687,112 @@ class BuildTool
             return;
       }
 
-      var requested = Std.parseInt(mDefines.get("HXCPP_JUMBO"));
-      var chunks = requested!=null && requested>1 ? requested : jumboChunks(members.length);
-      if (chunks>members.length)
-         chunks = members.length;
-
-      var buckets = new Array<Array<File>>();
-      for(i in 0...chunks)
-         buckets.push([]);
+      var total = 0.0;
       for(file in members)
-      {
-         var hash = haxe.crypto.Md5.encode(file.mName);
-         var index = Std.parseInt("0x" + hash.substr(0,6)) % chunks;
-         buckets[index].push(file);
-      }
+         total += file.getSize();
+      var requested = Std.parseInt(mDefines.get("HXCPP_JUMBO"));
+      var chunkKB = Std.parseInt(readDefine(mDefines, "HXCPP_JUMBO_KB"));
+      var target = requested!=null && requested>1 ? total/requested*1.4 : (chunkKB==null || chunkKB<16 ? 800 : chunkKB)*1024.0;
 
       var dir = PathManager.combine(mCompiler.mObjDir, "jumbo");
       PathManager.mkdir(dir);
       var made = 0;
-      for(index in 0...chunks)
+      for(chunk in jumboPackages(members, target))
       {
-         var bucket = buckets[index];
-         if (bucket.length==0)
-            continue;
+         var bucket = chunk.files;
          bucket.sort(function(a,b) return a.mName<b.mName ? -1 : (a.mName>b.mName ? 1 : 0));
          for(file in bucket)
             group.mFiles.remove(file.mName);
-         group.addFile(writeJumbo(group, PathManager.combine(dir, "__jumbo_" + index + ".cpp"), bucket, hashCache));
+         group.addFile(writeJumbo(group, PathManager.combine(dir, "__jumbo_" + chunk.name + ".cpp"), bucket, hashCache));
          made++;
       }
       Log.v('Jumbo build: ${members.length} files in $made chunks');
+   }
+
+   static function jumboPackages(members:Array<File>, target:Float):Array<{name:String, files:Array<File>}>
+   {
+      var chunks = new Array<{name:String, files:Array<File>}>();
+
+      function weigh(files:Array<File>)
+      {
+         var sum = 0.0;
+         for(file in files)
+            sum += file.getSize();
+         return sum;
+      }
+
+      function name(parts:Array<String>, index:Int)
+      {
+         var path = parts.join("/");
+         var readable = ~/[^A-Za-z0-9]+/g.replace(path, "_");
+         if (readable.length>48)
+            readable = readable.substr(readable.length-48);
+         return (readable=="" ? "root" : readable) + "_" + haxe.crypto.Md5.encode(path).substr(0,4) + "_" + index;
+      }
+
+      function spread(parts:Array<String>, files:Array<File>, keys:Array<String>)
+      {
+         var count = 1;
+         var weight = weigh(files);
+         while(weight/count>target && count<files.length)
+            count *= 2;
+         var buckets = [for(i in 0...count) new Array<File>()];
+         for(i in 0...files.length)
+            buckets[ Std.parseInt("0x" + haxe.crypto.Md5.encode(keys[i]).substr(0,6)) % count ].push(files[i]);
+         for(i in 0...count)
+            if (buckets[i].length>0)
+               chunks.push({ name:name(parts,i), files:buckets[i] });
+      }
+
+      function visit(parts:Array<String>, files:Array<File>)
+      {
+         if (weigh(files)<=target)
+         {
+            chunks.push({ name:name(parts,0), files:files });
+            return;
+         }
+         var here = new Array<File>();
+         var keys = new Array<String>();
+         var folders = new Map<String,Array<File>>();
+         var order = new Array<String>();
+         for(file in files)
+         {
+            var path = StringTools.replace(file.mName, "\\", "/").split("/");
+            if (path.length-1<=parts.length)
+            {
+               here.push(file);
+               keys.push(file.mName);
+               continue;
+            }
+            var folder = path[parts.length];
+            if (!folders.exists(folder))
+            {
+               folders.set(folder, []);
+               order.push(folder);
+            }
+            folders.get(folder).push(file);
+         }
+         order.sort(function(a,b) return a<b ? -1 : (a>b ? 1 : 0));
+         for(folder in order)
+         {
+            var inside = folders.get(folder);
+            if (weigh(inside)<target*0.4)
+            {
+               for(file in inside)
+               {
+                  here.push(file);
+                  keys.push(folder);
+               }
+            }
+            else
+               visit(parts.concat([folder]), inside);
+         }
+         if (here.length>0)
+            spread(parts, here, keys);
+      }
+
+      visit([], members);
+      return chunks;
    }
 
    function writeJumbo(group:FileGroup, name:String, bucket:Array<File>, hashCache:Map<String,String>):File
@@ -1818,14 +1894,6 @@ class BuildTool
             break;
       }
       Log.unlock();
-   }
-
-   static function jumboChunks(files:Int):Int
-   {
-      var chunks = 8;
-      while(chunks*2*16 <= files)
-         chunks *= 2;
-      return chunks;
    }
 
    function jumboApartPath():String
