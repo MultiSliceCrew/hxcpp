@@ -404,7 +404,7 @@ class BuildTool
    public static function setThreadError(inCode:Int)
    {
       threadExitCode = inCode;
-      if (exitOnThreadError)
+      if (exitOnThreadError && !ThreadPool.inWorker())
          Tools.exit(inCode);
    }
 

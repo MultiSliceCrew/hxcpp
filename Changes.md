@@ -1,6 +1,7 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Build: with HXCPP_EXIT_ON_ERROR, which Lime always uses, a compile error left the build waiting forever on Linux and macOS. It ends as soon as the files that are compiling finish
 * GC: an object in use could be freed when the compiler kept only the address of one of its members, which clang does at -O2 in loops that read a map or an array. The memory was then used for something else, and the game crashed later in a place that had nothing to do with it. Pointers to any part of an object now keep it alive, and in its place
 * GC: on 64 bit Android the registers are saved by hxcpp and not by setjmp, which scrambles them, so objects that were only in a register are found. On Linux, Android, macOS and iOS the registers of a thread that waits, for a mutex or a file, are also taken from the functions that already returned
 * Threads: a function finds the context of its thread with one instruction on Linux, and without calling a system function on the main thread of 64 bit Android. Almost every function looks for it, so code that makes many short calls runs faster: a script interpreter went from 112 to 102 ms. HXCPP_NO_FAST_TLS goes back to pthread_getspecific

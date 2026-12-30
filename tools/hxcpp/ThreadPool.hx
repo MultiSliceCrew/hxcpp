@@ -1,13 +1,16 @@
 #if haxe4
   import sys.thread.Thread;
   import sys.thread.Mutex;
+  import sys.thread.Tls;
 #else
   #if neko
   import neko.vm.Thread;
   import neko.vm.Mutex;
+  import neko.vm.Tls;
   #else
   import cpp.vm.Thread;
   import cpp.vm.Mutex;
+  import cpp.vm.Tls;
   #end
 #end
 
@@ -28,6 +31,12 @@ class ThreadPool
 
    public var mutex:Mutex;
 
+   static var worker = new Tls<Bool>();
+
+   public static function inWorker():Bool
+   {
+      return worker.value==true;
+   }
 
    public function new(inCount:Int)
    {
@@ -38,11 +47,12 @@ class ThreadPool
         threads.push( Thread.create( function() threadLoop(i) ) );
 
       // Is this needed?
-      Tools.addOnExitHook( function(_) runJob(null) );
+      Tools.addOnExitHook( function(_) if (!inWorker()) runJob(null) );
    }
 
    function threadLoop(threadId:Int)
    {
+      worker.value = true;
       while(true)
       {
          var job:Int->Void = Thread.readMessage(true);
