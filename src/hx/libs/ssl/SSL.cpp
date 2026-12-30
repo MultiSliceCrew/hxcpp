@@ -263,9 +263,15 @@ int net_read( void *fd, unsigned char *buf, size_t len ){
 	return r;
 }
 
+#ifdef MSG_NOSIGNAL
+#define HX_SSL_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define HX_SSL_SEND_FLAGS 0
+#endif
+
 int net_write( void *fd, const unsigned char *buf, size_t len ){
 	hx::EnterGCFreeZone();
-	int r = send((SOCKET)(socket_int)fd, (char *)buf, len, 0);
+	int r = send((SOCKET)(socket_int)fd, (char *)buf, len, HX_SSL_SEND_FLAGS);
 	if( r == SOCKET_ERROR && is_block_error() )
  		r = MBEDTLS_ERR_SSL_WANT_WRITE;
 	hx::ExitGCFreeZone();
@@ -282,7 +288,7 @@ void _hx_ssl_set_hostname( Dynamic hssl, String hostname ){
 	int ret;
 	sslctx *ssl = val_ssl(hssl);
 	hx::strbuf buf;
-	if( ret = mbedtls_ssl_set_hostname(ssl->s, hostname.utf8_str(&buf)) != 0 )
+	if( (ret = mbedtls_ssl_set_hostname(ssl->s, hostname.utf8_str(&buf))) != 0 )
 		ssl_error(ret);
 }
 
@@ -513,9 +519,9 @@ Dynamic _hx_ssl_conf_new( bool server ) {
 	int ret;
 	sslconf *conf = new sslconf();
 	conf->create();
-	if( ret = mbedtls_ssl_config_defaults( conf->c,
+	if( (ret = mbedtls_ssl_config_defaults( conf->c,
 		server ? MBEDTLS_SSL_IS_SERVER : MBEDTLS_SSL_IS_CLIENT,
-		MBEDTLS_SSL_TRANSPORT_STREAM, 0 ) != 0 ){
+		MBEDTLS_SSL_TRANSPORT_STREAM, 0 )) != 0 ){
 		conf->destroy();
 		ssl_error( ret );
 	}

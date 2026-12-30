@@ -76,9 +76,20 @@ struct SocketWrapper : public hx::Object
    HX_IS_INSTANCE_OF enum { _hx_ClassId = hx::clsIdSocket };
 
    SOCKET socket;
+   int timeout;
+   bool nonBlocking;
 
    int __GetType() const HXCPP_OVERRIDE { return socketType; }
 };
+
+SocketWrapper *val_wrapper(Dynamic inValue)
+{
+   if (inValue.mPtr && inValue->__GetType()==vtClass)
+      inValue = inValue->__Field( HX_CSTRING("__s"), hx::paccNever );
+   if (inValue.mPtr && inValue->__GetType()==socketType)
+      return static_cast<SocketWrapper *>(inValue.mPtr);
+   return 0;
+}
 
 
 SOCKET val_sock(Dynamic inValue)
@@ -135,7 +146,7 @@ void reset_sock(Dynamic inValue)
    </doc>
 **/
 
-static void block_error()
+static void block_error(Dynamic inHandle = null())
 {
 
 #ifdef NEKO_WINDOWS
@@ -143,16 +154,123 @@ static void block_error()
    // call ExitGCFreeZone after WSAGetLastError, WSAGetLastError is just an alias for GetLastError and
    // calling ExitGCFreeZone will on some cases clear the lastError code.
    hx::ExitGCFreeZone();
-   if( err == WSAEWOULDBLOCK || err == WSAEALREADY )
+   SocketWrapper *wrapper = err == WSAETIMEDOUT ? val_wrapper(inHandle) : 0;
+   if( err == WSAEWOULDBLOCK || err == WSAEALREADY || (wrapper && wrapper->timeout>0 && !wrapper->nonBlocking) )
 
 #else
+   int err = errno;
    hx::ExitGCFreeZone();
-   if( errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS || errno == EALREADY )
+   if( err == EAGAIN || err == EWOULDBLOCK || err == EINPROGRESS || err == EALREADY )
 #endif
       hx::Throw(HX_CSTRING("Blocking"));
     else {
        hx::Throw(HX_CSTRING("EOF"));
     }
+}
+
+}
+
+namespace
+{
+
+bool set_blocking(SOCKET sock, bool inBlocking)
+{
+#ifdef NEKO_WINDOWS
+   unsigned long arg = inBlocking ? 0 : 1;
+   return ioctlsocket(sock,FIONBIO,&arg) == 0;
+#else
+   int rights = fcntl(sock,F_GETFL);
+   if( rights == -1 )
+      return false;
+   return fcntl(sock,F_SETFL,inBlocking ? (rights & ~O_NONBLOCK) : (rights | O_NONBLOCK)) != -1;
+#endif
+}
+
+void ignore_sigpipe(SOCKET sock)
+{
+#ifdef SO_NOSIGPIPE
+   int set = 1;
+   setsockopt(sock,SOL_SOCKET,SO_NOSIGPIPE,(char *)&set,sizeof(set));
+#endif
+}
+
+enum ConnectResult { connectOk, connectFailed, connectTimeout };
+
+ConnectResult wait_connection(SOCKET sock, int inTimeout)
+{
+#ifdef NEKO_WINDOWS
+   fd_set writes;
+   fd_set errors;
+   FD_ZERO(&writes);
+   FD_ZERO(&errors);
+   FD_SET(sock,&writes);
+   FD_SET(sock,&errors);
+   struct timeval wait;
+   wait.tv_sec = inTimeout/1000;
+   wait.tv_usec = (inTimeout%1000)*1000;
+   int ready = select(0,0,&writes,&errors,&wait);
+#else
+   struct pollfd item;
+   item.fd = sock;
+   item.events = POLLOUT;
+   item.revents = 0;
+   struct timeval begin;
+   gettimeofday(&begin,0);
+   int left = inTimeout;
+   int ready;
+   while( (ready = poll(&item,1,left)) < 0 && errno == EINTR )
+   {
+      struct timeval now;
+      gettimeofday(&now,0);
+      left = inTimeout - (int)((now.tv_sec-begin.tv_sec)*1000 + (now.tv_usec-begin.tv_usec)/1000);
+      if( left < 0 )
+         left = 0;
+   }
+#endif
+   if( ready == 0 )
+      return connectTimeout;
+   if( ready < 0 )
+      return connectFailed;
+   int error = 0;
+   SocketLen size = sizeof(error);
+   if( getsockopt(sock,SOL_SOCKET,SO_ERROR,(char *)&error,&size) != 0 || error != 0 )
+      return connectFailed;
+   return connectOk;
+}
+
+void connect_socket(Dynamic inHandle, const struct sockaddr *inAddress, int inSize)
+{
+   SOCKET sock = val_sock(inHandle);
+   SocketWrapper *wrapper = val_wrapper(inHandle);
+   int timeout = wrapper && !wrapper->nonBlocking ? wrapper->timeout : 0;
+
+   hx::EnterGCFreeZone();
+   if( timeout <= 0 || !set_blocking(sock,false) )
+   {
+      if( connect(sock,inAddress,inSize) == SOCKET_ERROR )
+         block_error();
+      hx::ExitGCFreeZone();
+      return;
+   }
+
+   ConnectResult result = connectOk;
+   if( connect(sock,inAddress,inSize) == SOCKET_ERROR )
+   {
+#ifdef NEKO_WINDOWS
+      int err = WSAGetLastError();
+      bool pending = err == WSAEWOULDBLOCK || err == WSAEINPROGRESS;
+#else
+      bool pending = errno == EINPROGRESS || errno == EINTR || errno == EAGAIN;
+#endif
+      result = pending ? wait_connection(sock,timeout) : connectFailed;
+   }
+   set_blocking(sock,true);
+   hx::ExitGCFreeZone();
+
+   if( result == connectTimeout )
+      hx::Throw(HX_CSTRING("Timeout"));
+   if( result == connectFailed )
+      hx::Throw(HX_CSTRING("EOF"));
 }
 
 }
@@ -205,8 +323,11 @@ Dynamic _hx_std_socket_new( bool udp, bool ipv6 )
       if( old >= 0 ) fcntl(s,F_SETFD,old|FD_CLOEXEC);
    #endif
 
+   ignore_sigpipe(s);
    SocketWrapper *wrap = new SocketWrapper();
    wrap->socket = s;
+   wrap->timeout = 0;
+   wrap->nonBlocking = false;
    return wrap;
 }
 
@@ -241,7 +362,7 @@ void _hx_std_socket_send_char( Dynamic o, int c )
    if( send(sock,(const char *)&cc,1,MSG_NOSIGNAL) == SOCKET_ERROR )
    {
       HANDLE_EINTR(send_char_again);
-      block_error();
+      block_error(o);
    }
    hx::ExitGCFreeZone();
 }
@@ -260,9 +381,13 @@ int _hx_std_socket_send( Dynamic o, Array<unsigned char> buf, int p, int l )
 
    const char *base = (const char *)buf->Pointer();
    hx::EnterGCFreeZone();
+   POSIX_LABEL(send_again);
    dlen = send(sock, base + p , l, MSG_NOSIGNAL);
    if( dlen == SOCKET_ERROR )
-      block_error();
+   {
+      HANDLE_EINTR(send_again);
+      block_error(o);
+   }
    hx::ExitGCFreeZone();
    return dlen;
 }
@@ -286,7 +411,7 @@ int _hx_std_socket_recv( Dynamic o, Array<unsigned char> buf, int p, int l )
    if( dlen == SOCKET_ERROR )
    {
       HANDLE_EINTR(recv_again);
-      block_error();
+      block_error(o);
    }
    hx::ExitGCFreeZone();
    return dlen;
@@ -307,7 +432,7 @@ int _hx_std_socket_recv_char( Dynamic o )
    if( ret == SOCKET_ERROR )
    {
       HANDLE_EINTR(recv_char_again);
-      block_error();
+      block_error(o);
    }
    hx::ExitGCFreeZone();
    if( ret == 0 )
@@ -634,17 +759,7 @@ void _hx_std_socket_connect( Dynamic o, int host, int port )
    addr.sin_port = htons(port);
    *(int*)&addr.sin_addr.s_addr = host;
 
-   hx::EnterGCFreeZone();
-   if( connect(val_sock(o),(struct sockaddr*)&addr,sizeof(addr)) == SOCKET_ERROR )
-   {
-      // This will throw a "Blocking" exception if the "error" was because
-      // it's a non-blocking socket with connection in progress, otherwise
-      // it will do nothing.
-      //
-      // - now it always throws
-      block_error();
-   }
-   hx::ExitGCFreeZone();
+   connect_socket(o,(const struct sockaddr*)&addr,sizeof(addr));
 }
 
 
@@ -662,17 +777,7 @@ void _hx_std_socket_connect_ipv6( Dynamic o, Array<unsigned char> host, int port
    addr.sin6_port = htons(port);
    memcpy(&addr.sin6_addr,host->Pointer(),16);
 
-   hx::EnterGCFreeZone();
-   if( connect(val_sock(o),(struct sockaddr*)&addr,sizeof(addr)) != 0 )
-   {
-      // This will throw a "Blocking" exception if the "error" was because
-      // it's a non-blocking socket with connection in progress, otherwise
-      // it will do nothing.
-      //
-      // - now it always throws
-      block_error();
-   }
-   hx::ExitGCFreeZone();
+   connect_socket(o,(const struct sockaddr*)&addr,sizeof(addr));
 #endif
 }
 
@@ -929,8 +1034,11 @@ Dynamic _hx_std_socket_accept( Dynamic o )
       block_error();
    hx::ExitGCFreeZone();
 
+   ignore_sigpipe(s);
    SocketWrapper *wrap = new SocketWrapper();
    wrap->socket = s;
+   wrap->timeout = 0;
+   wrap->nonBlocking = false;
    return wrap;
 }
 
@@ -987,6 +1095,9 @@ Array<int> _hx_std_socket_host( Dynamic o )
 void _hx_std_socket_set_timeout( Dynamic o, Dynamic t )
 {
    SOCKET sock = val_sock(o);
+   SocketWrapper *wrapper = val_wrapper(o);
+   if( wrapper )
+      wrapper->timeout = t.mPtr ? (int)((double)(t) * 1000) : 0;
 
 #ifdef NEKO_WINDOWS
    int time;
@@ -1047,37 +1158,12 @@ void _hx_std_socket_shutdown( Dynamic o, bool r, bool w )
 void _hx_std_socket_set_blocking( Dynamic o, bool b )
 {
    SOCKET sock = val_sock(o);
+   SocketWrapper *wrapper = val_wrapper(o);
+   if( wrapper )
+      wrapper->nonBlocking = !b;
    hx::EnterGCFreeZone();
-#ifdef NEKO_WINDOWS
-   {
-      unsigned long arg = b?0:1;
-      if( ioctlsocket(sock,FIONBIO,&arg) != 0 )
-      {
-         hx::ExitGCFreeZone();
-         return;
-      }
-   }
-#else
-   {
-      int rights = fcntl(sock,F_GETFL);
-      if( rights == -1 )
-      {
-         hx::ExitGCFreeZone();
-         return;
-      }
-      if( b )
-         rights &= ~O_NONBLOCK;
-      else
-         rights |= O_NONBLOCK;
-      if( fcntl(sock,F_SETFL,rights) == -1 )
-      {
-         hx::ExitGCFreeZone();
-         return;
-      }
-   }
-#endif
+   set_blocking(sock,b);
    hx::ExitGCFreeZone();
-   return;
 }
 
 

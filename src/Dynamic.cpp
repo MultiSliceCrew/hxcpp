@@ -1,4 +1,5 @@
 #include <hxcpp.h>
+#include <cmath>
 #include <math.h>
 #include <hxMath.h>
 #include <stdio.h>
@@ -409,7 +410,7 @@ Dynamic::Dynamic(char32_t inVal)
 
 Dynamic::Dynamic(double inVal)
 {
-   if ( (int)inVal==inVal && inVal>=-1 && inVal<256 )
+   if ( (int)inVal==inVal && inVal>=-1 && inVal<256 && !(inVal==0 && std::signbit(inVal)) )
    {
       int idx = inVal+1;
       mPtr = sConstDynamicInts[idx].mPtr;

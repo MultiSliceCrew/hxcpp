@@ -1,6 +1,11 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Sockets: setTimeout also limits how long a connection can take, on every system. A server that did not answer held the thread for one to two minutes on Windows, macOS and iOS, and on Linux and Android the time ran out in silence and the first write waited for it again. Socket.connect now throws "Timeout"
+* Sockets: on Windows a read that ran out of time throws Blocked like on the other systems, instead of looking like the end of the connection. Accepted connections no longer raise SIGPIPE on macOS and iOS, and a send that a signal interrupts continues
+* SSL: writing to a secure connection that the other side closed ended the whole program with SIGPIPE on Linux and Android. It throws an error now. The errors of setHostname and of the configuration say what went wrong, they always said error 1
+* Numbers: -0.0 stays negative when it goes through a Dynamic
+* Tracy: merged the tracy-stuff branch of FunkinCrew/hxcpp, with parameters that can be changed from the profiler (__hxcpp_tracy_parameter_setup and _get) and frame images (__hxcpp_tracy_frame_image)
 * Build: with HXCPP_EXIT_ON_ERROR, which Lime always uses, a compile error left the build waiting forever on Linux and macOS. It ends as soon as the files that are compiling finish
 * GC: an object in use could be freed when the compiler kept only the address of one of its members, which clang does at -O2 in loops that read a map or an array. The memory was then used for something else, and the game crashed later in a place that had nothing to do with it. Pointers to any part of an object now keep it alive, and in its place
 * GC: on 64 bit Android the registers are saved by hxcpp and not by setjmp, which scrambles them, so objects that were only in a register are found. On Linux, Android, macOS and iOS the registers of a thread that waits, for a mutex or a file, are also taken from the functions that already returned
