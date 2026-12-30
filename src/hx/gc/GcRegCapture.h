@@ -6,9 +6,13 @@
 #define HXCPP_CAPTURE_SETJMP
 #endif
 
-#ifdef HXCPP_CAPTURE_SETJMP
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(HX_WINDOWS) && !defined(EMSCRIPTEN) && !defined(HXCPP_CAPTURE_SETJMP)
+#define HXCPP_CAPTURE_GNU
+#endif
+
+#if defined(HXCPP_CAPTURE_SETJMP)
    #include <setjmp.h>
-#else
+#elif !defined(HXCPP_CAPTURE_GNU)
 
    #if (defined(HX_WINDOWS) || defined(HX_MACOS)  || (defined(HX_LINUX) && defined(__i386__))) && !defined(HXCPP_M64)
       #define HXCPP_CAPTURE_x86
@@ -33,7 +37,23 @@ namespace hx
 
 // Capture Registers
 //
-#ifdef HXCPP_CAPTURE_SETJMP // {
+#if defined(HXCPP_CAPTURE_GNU) // {
+
+struct RegisterCaptureBuffer
+{
+   void *regs[20];
+   void *frames[64];
+};
+
+void CaptureRegisters(RegisterCaptureBuffer &outBuffer, void *inTopOfStack);
+
+#define CAPTURE_REGS \
+   hx::CaptureRegisters(mRegisterBuf, mTopOfStack);
+
+#define CAPTURE_REG_START (int *)(&mRegisterBuf)
+#define CAPTURE_REG_END (int *)(&mRegisterBuf+1)
+
+#elif defined(HXCPP_CAPTURE_SETJMP) // } {
 
 typedef jmp_buf RegisterCaptureBuffer;
 

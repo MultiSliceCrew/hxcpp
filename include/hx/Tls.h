@@ -98,6 +98,14 @@
 
 #include <pthread.h>
 
+#if !defined(HXCPP_NO_FAST_TLS) && !defined(HXCPP_THREAD_LOCAL) && !defined(HXCPP_TLS_OWNER)
+   #if defined(__linux__) && !defined(ANDROID) && !defined(__ANDROID__) && !defined(EMSCRIPTEN)
+      #define HXCPP_THREAD_LOCAL
+   #elif (defined(ANDROID) || defined(__ANDROID__)) && (defined(__aarch64__) || defined(__x86_64__))
+      #define HXCPP_TLS_OWNER
+   #endif
+#endif
+
 namespace hx
 {
 
@@ -126,6 +134,77 @@ struct TLSData
    pthread_key_t mSlot;
 };
 
+#ifdef HXCPP_TLS_OWNER
+inline void *currentThreadPointer()
+{
+   void *result;
+   #if defined(__aarch64__)
+   __asm__("mrs %0, tpidr_el0" : "=r"(result));
+   #elif defined(__x86_64__)
+   __asm__("mov %%fs:0, %0" : "=r"(result));
+   #else
+   #error "HXCPP_TLS_OWNER needs arm64 or x86_64"
+   #endif
+   return result;
+}
+
+template<typename DATA>
+struct OwnedTLSData
+{
+   OwnedTLSData()
+   {
+      pthread_key_create(&mSlot, onThreadExit);
+   }
+
+   inline DATA *operator=(DATA *inData)
+   {
+      pthread_setspecific(mSlot,inData);
+      void *self = currentThreadPointer();
+      if (inData)
+      {
+         void *nobody = 0;
+         if (__atomic_load_n(&sOwner.thread,__ATOMIC_ACQUIRE)==self ||
+             __atomic_compare_exchange_n(&sOwner.thread,&nobody,self,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+            sOwner.data = inData;
+      }
+      else
+         release(self);
+      return inData;
+   }
+
+   inline operator DATA *()
+   {
+      if (__builtin_expect(__atomic_load_n(&sOwner.thread,__ATOMIC_RELAXED)==currentThreadPointer(),1))
+         return sOwner.data;
+      return (DATA *)pthread_getspecific(mSlot);
+   }
+
+   static void release(void *inThread)
+   {
+      if (__atomic_load_n(&sOwner.thread,__ATOMIC_ACQUIRE)==inThread)
+      {
+         sOwner.data = 0;
+         __atomic_store_n(&sOwner.thread,(void *)0,__ATOMIC_RELEASE);
+      }
+   }
+
+   static void onThreadExit(void *)
+   {
+      release(currentThreadPointer());
+   }
+
+   pthread_key_t mSlot;
+   struct Owner
+   {
+      void *thread;
+      DATA *data;
+   };
+   static Owner sOwner;
+};
+
+template<typename DATA> typename OwnedTLSData<DATA>::Owner OwnedTLSData<DATA>::sOwner = { 0, 0 };
+#endif
+
 } // end namespace hx
 
 
@@ -148,12 +227,31 @@ struct TLSData
 
 #define DECLARE_TLS_DATA(TYPE,NAME) \
    ::hx::TLSData<TYPE> NAME;
-#define DECLARE_FAST_TLS_DATA(TYPE,NAME) \
-   ::hx::TLSData<TYPE,true> NAME;
 #define EXTERN_TLS_DATA(TYPE,NAME) \
    extern ::hx::TLSData<TYPE> NAME;
+
+#if defined(HXCPP_THREAD_LOCAL)
+
+#define DECLARE_FAST_TLS_DATA(TYPE,NAME) \
+   __thread TYPE *NAME __attribute__((tls_model("initial-exec"))) = 0;
+#define EXTERN_FAST_TLS_DATA(TYPE,NAME) \
+   extern __thread TYPE *NAME __attribute__((tls_model("initial-exec")));
+
+#elif defined(HXCPP_TLS_OWNER)
+
+#define DECLARE_FAST_TLS_DATA(TYPE,NAME) \
+   ::hx::OwnedTLSData<TYPE> NAME;
+#define EXTERN_FAST_TLS_DATA(TYPE,NAME) \
+   extern ::hx::OwnedTLSData<TYPE> NAME;
+
+#else
+
+#define DECLARE_FAST_TLS_DATA(TYPE,NAME) \
+   ::hx::TLSData<TYPE,true> NAME;
 #define EXTERN_FAST_TLS_DATA(TYPE,NAME) \
    extern ::hx::TLSData<TYPE,true> NAME;
+
+#endif
 
 #endif
 

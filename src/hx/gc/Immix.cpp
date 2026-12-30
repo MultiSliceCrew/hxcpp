@@ -110,15 +110,6 @@ void DebuggerTrap()
 static bool sgAllocInit = 0;
 static bool sgInternalEnable = true;
 static void *sgObject_root = 0;
-// With virtual inheritance, stack pointers can point to the middle of an object
-#ifdef _MSC_VER
-// MSVC optimizes by taking the address of an initernal data member
-static int sgCheckInternalOffset = sizeof(void *)*2;
-static int sgCheckInternalOffsetRows = 1;
-#else
-static int sgCheckInternalOffset = 0;
-static int sgCheckInternalOffsetRows = 0;
-#endif
 
 int gInAlloc = false;
 
@@ -271,6 +262,7 @@ static double sgGcLastCollectTime = 0;
 static volatile long long sgGcAllocatedBytes = 0;
 static volatile long long sgGcLargeAllocatedBytes = 0;
 static volatile long long sgGcLargeAllocations = 0;
+static unsigned int sObjectIdEpoch = 1;
 
 enum GcMode
 {
@@ -1339,9 +1331,6 @@ struct BlockDataInfo
 
                if (inOffset>=scan && inOffset<end)
                {
-                  if (inOffset>scan+sgCheckInternalOffset)
-                     return allocNone;
-
                   *outPtr = mPtr->mRow[0] + scan + sizeof(int);
 
                   if (header & IMMIX_ALLOC_IS_CONTAINER)
@@ -1399,46 +1388,49 @@ struct BlockDataInfo
 
    AllocType GetEnclosingAllocType(int inOffset,void **outPtr,bool inAllowPrevious)
    {
-      for(int dx=0;dx<=sgCheckInternalOffset;dx+=4)
-      {
-         int blockOffset = inOffset - dx;
-         if (blockOffset >= 0)
-         {
-            int r = blockOffset >> IMMIX_LINE_BITS;
-            if (r >= IMMIX_HEADER_LINES && r < IMMIX_LINES)
-            {
-               // Normal, good alloc
-               int rowPos = hx::gImmixStartFlag[blockOffset &127];
-               if ( allocStart[r] & rowPos )
-               {
-                  // Found last valid object - is it big enough?
-                  unsigned int header =  *(unsigned int *)((char *)mPtr + blockOffset);
-                  int size = (header & IMMIX_ALLOC_SIZE_MASK) >> IMMIX_ALLOC_SIZE_SHIFT;
-                  // Valid object not big enough...
-                  if (blockOffset + size +sizeof(int) <= inOffset )
-                     break;
+      int row = inOffset >> IMMIX_LINE_BITS;
+      if (row < IMMIX_HEADER_LINES || row >= IMMIX_LINES)
+         return allocNone;
 
-                  // If the object is old, it could be the tail end of an old row that
-                  //  thinks is is covering this row, but it is not because this row is reused.
-                  // So we can say there is no other object that could be covering
-                  //  this spot, but not that it is not a nursery object.
-                  AllocType result = GetAllocTypeChecked(blockOffset,inAllowPrevious);
-                  if (result!=allocNone)
-                  {
-                     *outPtr = (void *)(mPtr->mRow[0] + blockOffset + sizeof(int));
-                     return result;
-                  }
-                  break;
-               }
+      int firstRow = row - (IMMIX_LARGE_OBJ_SIZE>>IMMIX_LINE_BITS) - 1;
+      if (firstRow < IMMIX_HEADER_LINES)
+         firstRow = IMMIX_HEADER_LINES;
+
+      unsigned int flag = hx::gImmixStartFlag[inOffset & 127];
+      unsigned int starts = allocStart[row] & (flag | (flag-1));
+      while(!starts && row>firstRow)
+         starts = allocStart[--row];
+
+      if (starts)
+      {
+         int bit = 31;
+         while( !(starts & (1u<<bit)) )
+            bit--;
+
+         // Found last valid object - is it big enough?
+         int blockOffset = (row << IMMIX_LINE_BITS) + (bit<<2);
+         unsigned int header =  *(unsigned int *)((char *)mPtr + blockOffset);
+         int size = (header & IMMIX_ALLOC_SIZE_MASK) >> IMMIX_ALLOC_SIZE_SHIFT;
+         if (blockOffset + size + (int)sizeof(int) > inOffset )
+         {
+            // If the object is old, it could be the tail end of an old row that
+            //  thinks is is covering this row, but it is not because this row is reused.
+            // So we can say there is no other object that could be covering
+            //  this spot, but not that it is not a nursery object.
+            AllocType result = GetAllocTypeChecked(blockOffset,inAllowPrevious);
+            if (result!=allocNone)
+            {
+               *outPtr = (void *)(mPtr->mRow[0] + blockOffset + sizeof(int));
+               return result;
             }
-          }
+         }
       }
 
       #ifdef HXCPP_GC_NURSERY
       return GetEnclosingNurseryType(inOffset,outPtr);
-      #endif
-      // Not a actual start...
+      #else
       return allocNone;
+      #endif
    }
 
 
@@ -5015,6 +5007,7 @@ public:
       #endif
 
       sgIsCollecting = true;
+      sObjectIdEpoch++;
 
       StopThreadJobs(true);
       #ifdef HXCPP_DEBUG
@@ -5513,6 +5506,7 @@ public:
       __hxt_gc_end();
       #endif
 
+      sObjectIdEpoch++;
       sgIsCollecting = false;
 
 
@@ -5859,9 +5853,7 @@ void MarkConservative(int *inBottom, int *inTop,hx::MarkContext *__inCtx)
                BlockDataInfo *info = (*gBlockInfo)[block->mId];
 
                int pos = (int)(((size_t)vptr) & IMMIX_BLOCK_OFFSET_MASK);
-               AllocType t = sgCheckInternalOffset ?
-                     info->GetEnclosingAllocType(pos-sizeof(int),&vptr, allowPrevious):
-                     info->GetAllocType(pos-sizeof(int), allowPrevious);
+               AllocType t = info->GetEnclosingAllocType(pos-(int)sizeof(int),&vptr, allowPrevious);
 
                #ifdef HX_WATCH
                if (!isWatch && hxInWatchList(vptr))
@@ -5917,7 +5909,7 @@ void MarkConservative(int *inBottom, int *inTop,hx::MarkContext *__inCtx)
                      #else
                      int z = 0;
                      #endif
-                     printf("but got alloc type=%d, enclosing=%d nurs=%d o=%d\n",x,y,z,sgCheckInternalOffset);
+                     printf("but got alloc type=%d, enclosing=%d nurs=%d\n",x,y,z);
                   }
                }
                #endif
@@ -5966,6 +5958,11 @@ class LocalAllocator : public hx::StackContext
 
    int             mID;
 
+   enum { OBJECT_ID_SLOTS = 256 };
+   unsigned int    mObjectIdEpoch;
+   hx::Object     *mObjectIdKeys[OBJECT_ID_SLOTS];
+   int             mObjectIds[OBJECT_ID_SLOTS];
+
 
    // Must be called locked
    ~LocalAllocator()
@@ -5977,9 +5974,28 @@ public:
    int             mStackLocks;
 
 public:
+   inline int GetObjectID(hx::Object *inObject)
+   {
+      size_t address = (size_t)inObject;
+      size_t slot = ((address>>3) ^ (address>>11)) & (OBJECT_ID_SLOTS-1);
+      if (mObjectIdEpoch!=sObjectIdEpoch)
+      {
+         memset(mObjectIdKeys,0,sizeof(mObjectIdKeys));
+         mObjectIdEpoch = sObjectIdEpoch;
+      }
+      else if (mObjectIdKeys[slot]==inObject)
+         return mObjectIds[slot];
+
+      int id = sGlobalAlloc->GetObjectID(inObject);
+      mObjectIds[slot] = id;
+      mObjectIdKeys[slot] = inObject;
+      return id;
+   }
+
    LocalAllocator(int *inTopOfStack=0)
    {
       Reset();
+      mObjectIdEpoch = 0;
 
       #ifdef HXCPP_GC_GENERATIONAL
       mOldReferrers = 0;
@@ -7010,11 +7026,6 @@ void UnregisterCurrentThread()
 
 void RegisterVTableOffset(int inOffset)
 {
-   if (inOffset>sgCheckInternalOffset)
-   {
-      sgCheckInternalOffset = inOffset;
-      sgCheckInternalOffsetRows = 1 + (inOffset>>IMMIX_LINE_BITS);
-   }
 }
 
 void PushTopOfStack(void *inTop)
@@ -7266,7 +7277,8 @@ int __hxcpp_obj_id(Dynamic inObj)
    hx::Object *obj = inObj.mPtr;
    if (!obj) return -1;
    #ifdef HXCPP_USE_OBJECT_MAP
-   return sGlobalAlloc->GetObjectID(obj);
+   LocalAllocator *local = (LocalAllocator *)(hx::ImmixAllocator *)hx::tlsStackContext;
+   return local ? local->GetObjectID(obj) : sGlobalAlloc->GetObjectID(obj);
    #else
    return (int)(obj);
    #endif

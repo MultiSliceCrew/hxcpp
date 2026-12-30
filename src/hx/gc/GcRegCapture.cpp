@@ -1,6 +1,50 @@
 #include "GcRegCapture.h"
 
-#ifdef HXCPP_CAPTURE_SETJMP // {
+#if defined(HXCPP_CAPTURE_GNU) // {
+
+namespace hx {
+
+#if defined(__has_feature)
+  #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+  __attribute__((no_sanitize("address","thread")))
+  #endif
+#endif
+__attribute__((noinline)) void CaptureRegisters(RegisterCaptureBuffer &outBuffer, void *inTopOfStack)
+{
+   void **regs = outBuffer.regs;
+   #if defined(__aarch64__)
+   __asm__ volatile(
+      "stp x19, x20, [%0]\n\t"
+      "stp x21, x22, [%0, #16]\n\t"
+      "stp x23, x24, [%0, #32]\n\t"
+      "stp x25, x26, [%0, #48]\n\t"
+      "stp x27, x28, [%0, #64]\n\t"
+      "stp d8, d9, [%0, #80]\n\t"
+      "stp d10, d11, [%0, #96]\n\t"
+      "stp d12, d13, [%0, #112]\n\t"
+      "stp d14, d15, [%0, #128]\n\t"
+      : : "r"(regs) : "memory");
+   #else
+   __asm__ volatile(
+      "movq %%rbx, (%0)\n\t"
+      "movq %%rbp, 8(%0)\n\t"
+      "movq %%r12, 16(%0)\n\t"
+      "movq %%r13, 24(%0)\n\t"
+      "movq %%r14, 32(%0)\n\t"
+      "movq %%r15, 40(%0)\n\t"
+      : : "r"(regs) : "memory");
+   #endif
+
+   void **frame = (void **)__builtin_frame_address(0);
+   void **top = (void **)inTopOfStack;
+   const int count = (int)(sizeof(outBuffer.frames)/sizeof(outBuffer.frames[0]));
+   for(int i=0;i<count;i++)
+      outBuffer.frames[i] = !top || frame+i<top ? ((void * volatile *)frame)[i] : 0;
+}
+
+} // end namespace hx
+
+#elif defined(HXCPP_CAPTURE_SETJMP) // } {
 
 // Nothing
 
