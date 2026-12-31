@@ -34,7 +34,7 @@ namespace
         };
 
         template<class STORE>
-        static void SortImpl(ELEM* inArray, const int inLength, SorterFunc inSorter)
+        static void SortImpl(ELEM* inArray, const int inLength, const int inSorted, SorterFunc inSorter)
         {
             auto index = std::vector<STORE>(inLength);
             for (auto i = 0; i < inLength; i++)
@@ -42,7 +42,7 @@ namespace
                 index[i] = static_cast<STORE>(i);
             }
 
-            std::stable_sort(index.begin(), index.end(), ArraySorter(inArray, inSorter));
+            hx::SortTail(index.begin(), index.begin() + inSorted, index.end(), ArraySorter(inArray, inSorter));
 
             // Put the results back ...
             for (int i = 0; i < inLength; i++)
@@ -66,17 +66,28 @@ namespace
                 return;
             }
 
+            int sorted = 1;
+            while (sorted < length && !(sorter(base[sorted], base[sorted - 1]) < 0))
+            {
+                sorted++;
+            }
+
+            if (sorted == length)
+            {
+                return;
+            }
+
             if (length <= std::numeric_limits<uint8_t>::max())
             {
-                SortImpl<uint8_t>(base, length, sorter);
+                SortImpl<uint8_t>(base, length, sorted, sorter);
             }
             else if (length <= std::numeric_limits<uint16_t>::max())
             {
-                SortImpl<uint16_t>(base, length, sorter);
+                SortImpl<uint16_t>(base, length, sorted, sorter);
             }
             else
             {
-                SortImpl<uint32_t>(base, length, sorter);
+                SortImpl<uint32_t>(base, length, sorted, sorter);
             }
         }
     };
@@ -752,6 +763,77 @@ bool DynamicEq(const Dynamic &a, const Dynamic &b)
 {
    // ? return hx::IsInstanceEq(a,b);
    return hx::IsEq(a,b);
+}
+
+namespace
+{
+
+class ObjectFinder
+{
+public:
+   explicit ObjectFinder(const Dynamic &inValue) : value(inValue), byIdentity(false)
+   {
+      recent[0] = recent[1] = 0;
+      if (value.mPtr)
+         byIdentity = hasIdentity(value.mPtr);
+   }
+
+   inline bool matches(const Dynamic &inItem)
+   {
+      hx::Object *item = inItem.mPtr;
+      if (item==value.mPtr)
+         return byIdentity || !item || hx::IsEq(inItem,value);
+      if (!item || !value.mPtr)
+         return false;
+      if (byIdentity)
+      {
+         #ifndef HXCPP_SCRIPTABLE
+         const void *kind = *(const void * const *)item;
+         if (kind==recent[0] || kind==recent[1])
+            return false;
+         #endif
+         if (hasIdentity(item))
+         {
+            #ifndef HXCPP_SCRIPTABLE
+            recent[1] = recent[0];
+            recent[0] = kind;
+            #endif
+            return false;
+         }
+      }
+      return hx::IsEq(inItem,value);
+   }
+
+private:
+   static inline bool hasIdentity(hx::Object *inObject)
+   {
+      int type = inObject->__GetType();
+      return type==vtClass || type==vtObject;
+   }
+
+   const Dynamic &value;
+   const void *recent[2];
+   bool byIdentity;
+};
+
+}
+
+int DynamicArrayFind(const Dynamic *inItems, int inFrom, int inTo, const Dynamic &inValue)
+{
+   ObjectFinder finder(inValue);
+   for(int i=inFrom;i<inTo;i++)
+      if (finder.matches(inItems[i]))
+         return i;
+   return -1;
+}
+
+int DynamicArrayFindLast(const Dynamic *inItems, int inFrom, const Dynamic &inValue)
+{
+   ObjectFinder finder(inValue);
+   for(int i=inFrom;i>=0;i--)
+      if (finder.matches(inItems[i]))
+         return i;
+   return -1;
 }
 
 

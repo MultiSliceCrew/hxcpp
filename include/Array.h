@@ -478,12 +478,86 @@ template<> struct ArrayClassId< ::cpp::Int64> { enum { id=hx::clsIdArrayInt64 };
 
 namespace hx
 {
+
+template<typename ITERATOR, typename LESS>
+inline void SortTail(ITERATOR inBegin, ITERATOR inSorted, ITERATOR inEnd, LESS inLess)
+{
+   size_t ready = inSorted - inBegin;
+   size_t rest = inEnd - inSorted;
+   if (ready<rest)
+   {
+      std::stable_sort(inBegin,inEnd,inLess);
+      return;
+   }
+   if (rest*16<ready)
+   {
+      for(ITERATOR item=inSorted; item!=inEnd; ++item)
+      {
+         ITERATOR place = std::upper_bound(inBegin,item,*item,inLess);
+         if (place!=item)
+            std::rotate(place,item,item+1);
+      }
+      return;
+   }
+   std::stable_sort(inSorted,inEnd,inLess);
+   std::inplace_merge(inBegin,inSorted,inEnd,inLess);
+}
+
+template<typename ITERATOR, typename LESS>
+inline ITERATOR SortedUntil(ITERATOR inBegin, ITERATOR inEnd, LESS inLess)
+{
+   if (inBegin==inEnd)
+      return inEnd;
+   ITERATOR item = inBegin;
+   for(++item; item!=inEnd; ++item)
+      if (inLess(*item,*(item-1)))
+         return item;
+   return inEnd;
+}
+
+}
+
+namespace hx
+{
 template<typename T>
 inline bool arrayElemEq(const T &a, const T &b) { return a==b; }
 
 template<>
 inline bool arrayElemEq<Dynamic>(const Dynamic &a, const Dynamic &b) {
    return hx::DynamicEq(a,b);
+}
+
+template<typename T>
+inline int arrayFind(const T *inItems, int inFrom, int inTo, const T &inValue)
+{
+   for(int i=inFrom;i<inTo;i++)
+      if (arrayElemEq(inItems[i],inValue))
+         return i;
+   return -1;
+}
+
+template<typename T>
+inline int arrayFindLast(const T *inItems, int inFrom, const T &inValue)
+{
+   for(int i=inFrom;i>=0;i--)
+      if (arrayElemEq(inItems[i],inValue))
+         return i;
+   return -1;
+}
+
+HXCPP_EXTERN_CLASS_ATTRIBUTES int DynamicArrayFind(const Dynamic *inItems, int inFrom, int inTo, const Dynamic &inValue);
+HXCPP_EXTERN_CLASS_ATTRIBUTES int DynamicArrayFindLast(const Dynamic *inItems, int inFrom, const Dynamic &inValue);
+
+template<>
+inline int arrayFind<Dynamic>(const Dynamic *inItems, int inFrom, int inTo, const Dynamic &inValue)
+{
+   return DynamicArrayFind(inItems,inFrom,inTo,inValue);
+}
+
+template<>
+inline int arrayFindLast<Dynamic>(const Dynamic *inItems, int inFrom, const Dynamic &inValue)
+{
+   return DynamicArrayFindLast(inItems,inFrom,inValue);
 }
 }
 
@@ -720,36 +794,20 @@ public:
 
    int Find(ELEM_ inValue)
    {
-      ELEM_ *e = (ELEM_ *)mBase;
-      for(int i=0;i<length;i++)
-         if (hx::arrayElemEq(e[i],inValue))
-            return i;
-      return -1;
+      return hx::arrayFind((const ELEM_ *)mBase,0,length,inValue);
    }
 
    bool contains(ELEM_ inValue)
    {
-      ELEM_ *e = (ELEM_ *)mBase;
-      for(int i=0;i<length;i++)
-      {
-         if (hx::arrayElemEq(e[i],inValue))
-            return true;
-      }
-      return false;
+      return hx::arrayFind((const ELEM_ *)mBase,0,length,inValue)>=0;
    }
 
    bool remove(ELEM_ inValue)
    {
-      ELEM_ *e = (ELEM_ *)mBase;
-      for(int i=0;i<length;i++)
-      {
-         if (hx::arrayElemEq(e[i],inValue))
-         {
-            RemoveElement((int)i);
-            return true;
-         }
-      }
-      return false;
+      int found = hx::arrayFind((const ELEM_ *)mBase,0,length,inValue);
+      if (found<0) return false;
+      RemoveElement(found);
+      return true;
    }
 
    bool removeAt( int idx )
@@ -765,37 +823,23 @@ public:
    {
       int len = length;
       int i = fromIndex==null() ? 0 : fromIndex->__ToInt();
-      ELEM_ *e = (ELEM_ *)mBase;
       if (i < 0)
       {
          i += len;
          if (i < 0) i = 0;
       }
-      while(i<len)
-      {
-         if (hx::arrayElemEq(e[i],inValue))
-            return i;
-         i++;
-      }
-      return -1;
+      return hx::arrayFind((const ELEM_ *)mBase,i,len,inValue);
    }
 
    int lastIndexOf(ELEM_ inValue, Dynamic fromIndex = null())
    {
       int len = length;
       int i = fromIndex==null() ? len-1 : fromIndex->__ToInt();
-      ELEM_ *e = (ELEM_ *)mBase;
       if (i >= len)
          i = len - 1;
       else if (i < 0)
          i += len;
-      while(i>=0)
-      {
-         if (hx::arrayElemEq(e[i],inValue))
-            return i;
-         i--;
-      }
-      return -1;
+      return hx::arrayFindLast((const ELEM_ *)mBase,i,inValue);
    }
 
    NullType shift()
@@ -905,7 +949,11 @@ public:
       else
       {
          ELEM_ *e = (ELEM_ *)mBase;
-         std::stable_sort(e, e+length, Sorter(inSorter) );
+         ELEM_ *end = e+length;
+         Sorter less(inSorter);
+         ELEM_ *sorted = hx::SortedUntil(e, end, less);
+         if (sorted!=end)
+            hx::SortTail(e, sorted, end, less);
       }
    }
 

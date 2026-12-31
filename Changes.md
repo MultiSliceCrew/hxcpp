@@ -1,6 +1,9 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Arrays: finding an object with indexOf, lastIndexOf, contains or remove is about 6x faster (1000 objects went from 6.0 to 0.93 microseconds). Lists of objects compared every item as if it could be a number or a text, with several virtual calls each. The results are the same, also in lists that mix objects with other values
+* Arrays: sort finds what is in order already and only places the rest. A sorted list of 1000 objects went from 47 to 6.4 microseconds and one with a new item at the end from 51 to 12, which is what groups that sort every frame do. Equal items keep their order as before
+* Arrays: haxe.ds.ArraySort uses the native sort, about 4x faster with the same result
 * Build: Rust files. `<setup name="rust" />` looks for rustc and defines HXCPP_RUST when it can make code for the platform of the build, and `<file name="rust/lib.rs" if="HXCPP_RUST" />` compiles that crate, with every file it is made of, into one object that joins the ones of C++. It works for Windows, macOS, iOS, Linux and Android, uses the compile cache, and installs the target with rustup when it is missing. See docs/build_xml/Files.md
 * Math.random and Std.random: about 11x faster (44 to 4 nanoseconds), with 53 bits instead of 32, and each thread has its own numbers without waiting for the others. On Windows every new thread gave the same numbers, in the same order, in every run
 * Strings: joining a text and an integer is about 30% faster, integers no longer go through printf
