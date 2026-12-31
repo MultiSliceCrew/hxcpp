@@ -30,6 +30,8 @@ typedef int64_t __int64;
 #include <stdio.h>
 #include <time.h>
 #include <clocale>
+#include <atomic>
+#include <chrono>
 #include <mutex>
 
 #ifdef HX_WINRT
@@ -219,22 +221,77 @@ namespace hx
 // --- System ---------------------------------------------------------------------
 
 // --- Maths ---------------------------------------------------------
-static double rand_scale = 1.0 / (1<<16) / (1<<16);
+namespace
+{
+
+typedef unsigned long long Random64;
+
+struct RandomState
+{
+   Random64 a, b, c, d;
+};
+
+std::atomic<unsigned int> sRandomThreads(0);
+
+Random64 mixRandom(Random64 &ioSeed)
+{
+   ioSeed += 0x9E3779B97F4A7C15ULL;
+   Random64 z = ioSeed;
+   z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+   z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+   return z ^ (z >> 31);
+}
+
+void seedRandom(RandomState &outState)
+{
+   Random64 seed = (Random64)std::chrono::high_resolution_clock::now().time_since_epoch().count();
+   mixRandom(seed);
+   seed ^= (Random64)std::chrono::system_clock::now().time_since_epoch().count() << 20;
+   mixRandom(seed);
+   seed ^= (Random64)(size_t)&outState;
+   mixRandom(seed);
+   seed += (Random64)(++sRandomThreads) << 32;
+   for(int i=0;i<3;i++)
+      seed = mixRandom(seed) ^ (Random64)rand();
+   outState.a = mixRandom(seed);
+   outState.b = mixRandom(seed);
+   outState.c = mixRandom(seed);
+   outState.d = mixRandom(seed) | 1;
+}
+
+inline Random64 turnRandom(Random64 inValue, int inBits)
+{
+   return (inValue << inBits) | (inValue >> (64-inBits));
+}
+
+inline Random64 nextRandom()
+{
+   static thread_local RandomState state = { 0, 0, 0, 0 };
+   if (!state.d)
+      seedRandom(state);
+   Random64 result = turnRandom(state.a + state.d, 23) + state.a;
+   Random64 shifted = state.b << 17;
+   state.c ^= state.a;
+   state.d ^= state.b;
+   state.b ^= state.c;
+   state.a ^= state.d;
+   state.c ^= shifted;
+   state.d = turnRandom(state.d, 45);
+   return result;
+}
+
+}
+
 double __hxcpp_drand()
 {
-   unsigned int lo = rand() & 0xfff;
-   unsigned int mid = rand() & 0xfff;
-   unsigned int hi = rand() & 0xff;
-   double result = (lo | (mid<<12) | (hi<<24) ) * rand_scale;
-   return result;
+   return (double)(nextRandom() >> 11) * (1.0 / 9007199254740992.0);
 }
 
 int __hxcpp_irand(int inMax)
 {
-   unsigned int lo = rand() & 0xfff;
-   unsigned int mid = rand() & 0xfff;
-   unsigned int hi = rand() & 0xff;
-   return (lo | (mid<<12) | (hi<<24) ) % inMax;
+   if (inMax<=0)
+      return 0;
+   return (int)( ((nextRandom() >> 32) * (Random64)inMax) >> 32 );
 }
 
 #ifdef HX_WINDOWS

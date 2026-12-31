@@ -197,6 +197,7 @@ class BuildTool
       }
 
       setupAppleDirectories(mDefines);
+      mDefines.set("HXCPP_RUST_FILES","1");
 
       if (isMsvc())
       {
@@ -1213,6 +1214,14 @@ class BuildTool
                   for(f in el.elements)
                      if (valid(f,"") && f.name=="depend")
                         file.mDepends.push( substitute(f.att.name) );
+                  if (file.isRust())
+                  {
+                     if (el.has.rustflags)
+                        file.mCompilerFlags = substitute(el.att.rustflags).split(" ").filter(function(flag) return flag!="");
+                     for(source in RustTool.getSources(file.mDir + name))
+                        if (file.mDepends.indexOf(source)<0)
+                           file.mDepends.push(source);
+                  }
                case "section" : createFileGroup(el,group,inName,inForceRelative,null);
                case "cache" :
                   group.mUseCache = parseBool( substitute(el.att.value) );

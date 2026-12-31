@@ -110,3 +110,28 @@ The files node defines a group of files that all share the same attributes, incl
      + depend name = filename of additional dependency
      + embed = causes the file to be embedded as an extern c++ 'const char *' string constant of the specified name
 
+Rust files
+----------
+A file that ends in `.rs` is the root of a Rust crate. It is compiled by `rustc` with every `.rs` file of its folder, and becomes one object like the ones of C++.
+
+```xml
+<setup name="rust" if="HXCPP_RUST_FILES" />
+
+<files id="mine">
+  <file name="src/Fast.cpp" unless="HXCPP_RUST" />
+  <file name="rust/lib.rs" if="HXCPP_RUST" rustflags="--cfg fancy" />
+</files>
+```
+
+- `HXCPP_RUST_FILES` is defined by the versions of hxcpp that know about Rust, so the same build file works with the others.
+- `<setup name="rust" />` defines `HXCPP_RUST`, with the target of rustc as its value, when there is a rustc (1.77 or newer) that can make code for the platform and processor of the build. When only the target is missing and there is a rustup, it is installed. In any other case nothing is defined, so keep C++ code for it.
+- The crate has to be `#![no_std]` with its own `#[panic_handler]`, without `alloc`. The functions for C++ are `#[no_mangle] pub extern "C"`, and it can use the ones of C++ with an `extern "C"` block.
+- It is built with `opt-level=3`, `panic=abort` and `lto=fat`. `rustflags` adds others.
+
+|Define|Meaning|
+|--|--|
+|`HXCPP_NO_RUST`|Never use Rust. It can also be an environment variable|
+|`HXCPP_NO_RUST_INSTALL`|Do not install targets with rustup|
+|`HXCPP_RUST_TARGET`|Target of rustc for a platform that hxcpp does not know|
+
+`RUSTC` in the environment chooses another rustc.

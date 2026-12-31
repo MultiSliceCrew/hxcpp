@@ -237,6 +237,8 @@ class Compiler
 
    public function getArgs(inFile:File)
    {
+      if (inFile.isRust())
+         return RustTool.getArgs(inFile);
       var nvcc = inFile.isNvcc();
       var asm = inFile.isAsm();
       var isRc = mRcExe!=null && inFile.isResource();
@@ -377,6 +379,7 @@ class Compiler
       var args = getArgs(inFile);
       var nvcc = inFile.isNvcc();
       var asm = inFile.isAsm();
+      var rust = inFile.isRust();
       var exe = asm ? inFile.getAsmExe(mAsmExe) : nvcc ? BuildTool.getNvcc() : mExe;
       var nasm = asm && (exe.endsWith("nasm") || exe.endsWith("nasm.exe"));
       var isRc =  mRcExe!=null && inFile.isResource();
@@ -415,7 +418,8 @@ class Compiler
          if (cacheName!=null && useCacheInPlace && !isRc)
             obj_name = cacheName + ".part" + (inTid < 0 ? 0 : inTid);
 
-         if (inFile.mEmbedName!=null)
+         if (rust) {}
+         else if (inFile.mEmbedName!=null)
          {
             var srcDir =  Path.directory( inFile.mDir + "/" + inFile.mName);
             tmpFile = new Path( srcDir + "/" + inFile.mEmbedName + ".cpp").toString();
@@ -431,14 +435,17 @@ class Compiler
                args.push( (new Path( inFile.mDir + inFile.mName)).toString() );
          }
 
-         var out = (nvcc||nasm) ? "-o " : mOutFlag;
-         if (out.substr(-1)==" ")
+         if (!rust)
          {
-            args.push(out.substr(0,out.length-1));
-            out = "";
-         }
+            var out = (nvcc||nasm) ? "-o " : mOutFlag;
+            if (out.substr(-1)==" ")
+            {
+               args.push(out.substr(0,out.length-1));
+               out = "";
+            }
 
-         args.push(out + obj_name);
+            args.push(out + obj_name);
+         }
 
          if (delayedFilename!=null)
            args.push(delayedFilename);
@@ -477,7 +484,7 @@ class Compiler
             printMutex.release();
          }
 
-         if (!isRc && !asm && !nvcc)
+         if (!isRc && !asm && !nvcc && !rust)
          {
             var launcher = BuildTool.getCompilerLauncher();
             var exeName = Path.withoutDirectory(exe).toLowerCase();
@@ -505,7 +512,7 @@ class Compiler
             }
             else if (BuildTool.threadExitCode == 0)
             {
-               var err = ProcessManager.runCompileProcess(exe, args, null);
+               var err = rust ? RustTool.compile(inFile, args, obj_name) : ProcessManager.runCompileProcess(exe, args, null);
                cleanTmp(tmpFile);
                if (err!=0)
                {
@@ -517,7 +524,7 @@ class Compiler
          }
          else
          {
-            var result = inFile.mParts!=null ? ProcessManager.runStubborn(exe, args, null) : ProcessManager.runCompileProcess(exe, args, null);
+            var result = rust ? RustTool.compile(inFile, args, obj_name) : inFile.mParts!=null ? ProcessManager.runStubborn(exe, args, null) : ProcessManager.runCompileProcess(exe, args, null);
             cleanTmp(tmpFile);
             if (result!=0 && inFile.mParts!=null)
             {

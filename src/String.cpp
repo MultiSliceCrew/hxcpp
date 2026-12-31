@@ -991,9 +991,8 @@ String::String(const Dynamic &inRHS)
 void String::fromInt(int inIdx)
 {
    char buf[100];
-   SPRINTF(buf,100,HX_INT_PATTERN,inIdx);
-   buf[99]='\0';
-   __s = GCStringDup(buf,-1,&length);
+   int written = WriteSigned(buf,inIdx);
+   __s = GCStringDup(buf,written,&length);
 }
 
 String::String(const int &inRHS)
@@ -1005,9 +1004,8 @@ String::String(const int &inRHS)
 String::String(const unsigned int &inRHS)
 {
    char buf[100];
-   SPRINTF(buf,100,HX_UINT_PATTERN,inRHS);
-   buf[99]='\0';
-   __s = GCStringDup(buf,-1,&length);
+   int written = WriteWhole(buf,inRHS,false);
+   __s = GCStringDup(buf,written,&length);
 }
 
 

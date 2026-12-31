@@ -476,6 +476,10 @@ class Setup
       {
          BuildTool.setupNvcc();
       }
+      else if (inWhat=="rust")
+      {
+         RustTool.setup(ioDefines);
+      }
       else
       {
          Log.error('Unknown setup feature "$inWhat"');

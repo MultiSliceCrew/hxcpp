@@ -85,6 +85,8 @@ class File
 
    public function isResource() return mName.endsWith(".rc");
 
+   public function isRust() return RustTool.isRust(mName);
+
    public function keep(inDefines:Map<String,String>)
    {
       return mFilterOut==null || !inDefines.exists(mFilterOut);
@@ -112,7 +114,7 @@ class File
 
    public function scanIncludes(inArgs:Array<String>)
    {
-      if (FileSystem.exists(mDir + mName))
+      if (!isRust() && FileSystem.exists(mDir + mName))
          mIncludeHash = IncludeScanner.forArgs(inArgs).hash(mDir + mName);
    }
 
