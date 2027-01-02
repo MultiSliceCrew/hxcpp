@@ -27,8 +27,10 @@ class TestMain #if nme extends nme.display.Sprite #end {
       runner.addCase(new TestStringHash());
       runner.addCase(new TestObjectHash());
       runner.addCase(new TestWeakHash());
+      runner.addCase(new TestXmlParser());
       #if !nme
       runner.addCase(new file.TestFile());
+      runner.addCase(new file.TestFileTree());
       #end
       
       #if cpp

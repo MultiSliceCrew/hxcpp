@@ -1,6 +1,8 @@
 BrenninhoTools fork
 ------------------------------------------------------------
 
+* Files: hxcpp.FileTree works with whole folders in native code. `files` and `entries` list a folder and everything inside of it in one call, without asking the system about each file when the folder already says what it is: 2391 files went from 5.2 to 2.4 ms on Linux, and the difference is bigger on Windows and on the storage of Android, where each question is slow. `copy`, `move` (also to another disk), `remove`, `make`, `size` and `freeSpace` do the rest, with long paths on Windows, and links are removed without touching what they point to
+* XML: Xml.parse is about 1.9x faster for normal files. It reads the text once, looks for the end of each value instead of changing state for every letter, and reuses the names of the nodes and attributes that repeat. A file with something unusual goes through the original parser, so the results and the error messages are the same (compared with 200 thousand random texts)
 * Arrays: finding an object with indexOf, lastIndexOf, contains or remove is about 6x faster (1000 objects went from 6.0 to 0.93 microseconds). Lists of objects compared every item as if it could be a number or a text, with several virtual calls each. The results are the same, also in lists that mix objects with other values
 * Arrays: sort finds what is in order already and only places the rest. A sorted list of 1000 objects went from 47 to 6.4 microseconds and one with a new item at the end from 51 to 12, which is what groups that sort every frame do. Equal items keep their order as before
 * Arrays: haxe.ds.ArraySort uses the native sort, about 4x faster with the same result
