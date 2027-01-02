@@ -43,6 +43,19 @@ class TestFileTree extends Test
       Assert.same([], FileTree.files('$ROOT/nothing'));
    }
 
+   #if !windows
+   public function testLinks()
+   {
+      File.saveContent('$ROOT/outside.txt', 'x');
+      FileTree.make('$ROOT/linked');
+      Assert.equals(0, Sys.command('ln', ['-s', '../one', '$ROOT/linked/folder']));
+      Sys.command('ln', ['-s', '.', '$ROOT/linked/loop']);
+      Assert.isTrue(FileTree.files('$ROOT/linked').indexOf('folder/ção/b.txt') >= 0);
+      Assert.isTrue(FileTree.remove('$ROOT/linked'));
+      Assert.isTrue(FileSystem.exists('$ROOT/one/ção/b.txt'));
+   }
+   #end
+
    public function testCopyMoveRemove()
    {
       Assert.isTrue(FileTree.copy('$ROOT/one', '$ROOT/two/copy'));

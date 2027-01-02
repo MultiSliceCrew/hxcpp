@@ -11,6 +11,7 @@ typedef FileTreeEntry =
 #if cpp
 @:cppFileCode('
 #include <string>
+#include <utility>
 #include <vector>
 #include <string.h>
 #if defined(_WIN32)
@@ -79,16 +80,31 @@ static double hx_tree_seconds(const FILETIME &time)
    return (double)(((unsigned long long)time.dwHighDateTime << 32) | time.dwLowDateTime) / 10000000.0 - 11644473600.0;
 }
 
+static bool hx_tree_is_link(DWORD attributes, DWORD tag)
+{
+   return (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && (tag == 0xA000000C || tag == 0xA0000003);
+}
+
 static int hx_tree_kind(const std::string &path, double *size)
 {
    WIN32_FILE_ATTRIBUTE_DATA data;
-   if (!GetFileAttributesExW(hx_tree_wide(path).c_str(), GetFileExInfoStandard, &data)) return 0;
+   std::wstring wide = hx_tree_wide(path);
+   if (!GetFileAttributesExW(wide.c_str(), GetFileExInfoStandard, &data)) return 0;
    if (size) *size = (double)(((unsigned long long)data.nFileSizeHigh << 32) | data.nFileSizeLow);
-   if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) return (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 4 : 3;
+   if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+   {
+      WIN32_FIND_DATAW found;
+      HANDLE search = FindFirstFileW(wide.c_str(), &found);
+      if (search != INVALID_HANDLE_VALUE)
+      {
+         FindClose(search);
+         if (hx_tree_is_link(found.dwFileAttributes, found.dwReserved0)) return (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 4 : 3;
+      }
+   }
    return (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 2 : 1;
 }
 
-static bool hx_tree_list(const std::string &root, const std::string &prefix, std::vector<HxTreeItem> &into, bool details, bool folders, bool deep)
+static bool hx_tree_list(const std::string &root, const std::string &prefix, std::vector<HxTreeItem> &into, bool details, bool folders, bool deep, int links = 0)
 {
    WIN32_FIND_DATAW data;
    HANDLE search = FindFirstFileExW((hx_tree_wide(prefix.empty() ? root : hx_tree_join(root, prefix)) + L"\\\\*").c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, 0, FIND_FIRST_EX_LARGE_FETCH);
@@ -103,7 +119,8 @@ static bool hx_tree_list(const std::string &root, const std::string &prefix, std
       item.size = item.folder ? 0 : (double)(((unsigned long long)data.nFileSizeHigh << 32) | data.nFileSizeLow);
       item.time = hx_tree_seconds(data.ftLastWriteTime);
       if (!item.folder || folders) into.push_back(item);
-      if (item.folder && deep && !(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) hx_tree_list(root, item.path, into, details, folders, deep);
+      int next = links + (hx_tree_is_link(data.dwFileAttributes, data.dwReserved0) ? 1 : 0);
+      if (item.folder && deep && next <= 3) hx_tree_list(root, item.path, into, details, folders, deep, next);
    } while (FindNextFileW(search, &data));
    FindClose(search);
    return true;
@@ -157,11 +174,11 @@ static int hx_tree_kind(const std::string &path, double *size)
    return S_ISDIR(data.st_mode) ? 2 : 1;
 }
 
-static bool hx_tree_list(const std::string &root, const std::string &prefix, std::vector<HxTreeItem> &into, bool details, bool folders, bool deep)
+static bool hx_tree_list(const std::string &root, const std::string &prefix, std::vector<HxTreeItem> &into, bool details, bool folders, bool deep, int links = 0)
 {
    DIR *folder = opendir((prefix.empty() ? (root.empty() ? std::string(".") : root) : hx_tree_join(root, prefix)).c_str());
    if (!folder) return false;
-   std::vector<std::string> inside;
+   std::vector<std::pair<std::string, int> > inside;
    while (struct dirent *entry = readdir(folder))
    {
       const char *name = entry->d_name;
@@ -196,11 +213,11 @@ static bool hx_tree_list(const std::string &root, const std::string &prefix, std
          item.time = (double)data.st_mtime;
       }
       if (!item.folder || folders) into.push_back(item);
-      if (item.folder && deep && !linked) inside.push_back(item.path);
+      if (item.folder && deep && links + (linked ? 1 : 0) <= 3) inside.push_back(std::make_pair(item.path, links + (linked ? 1 : 0)));
    }
    closedir(folder);
    for (size_t i = 0; i < inside.size(); i++)
-      hx_tree_list(root, inside[i], into, details, folders, deep);
+      hx_tree_list(root, inside[i].first, into, details, folders, deep, inside[i].second);
    return true;
 }
 
